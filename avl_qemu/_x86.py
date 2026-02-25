@@ -3,15 +3,16 @@
 # Description:
 # Apheleia Verification Library Agent Configuration
 
+import os
 import struct
+import subprocess
+import threading
 
 import avl
 import cocotb
 import cocotb.utils
-from cocotb.triggers import NullTrigger, NextTimeStep, Timer
-import os
-import subprocess
-import threading
+from cocotb.triggers import NextTimeStep, NullTrigger, Timer
+
 
 class X86Agent(avl.Agent):
     """
@@ -131,7 +132,7 @@ class X86Agent(avl.Agent):
         :return: None
         """
 
-        for p,v in self.pipes.items():
+        for v in self.pipes.values():
             if v["fd"] is not None:
                 v["fd"].close()
                 v["fd"] = None
@@ -172,7 +173,7 @@ class X86Agent(avl.Agent):
                     break
                 await NullTrigger()
                 continue
-            except OSError as e:
+            except OSError:
                 await NullTrigger()
                 continue
 

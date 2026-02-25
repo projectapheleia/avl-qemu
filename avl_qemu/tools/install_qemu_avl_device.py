@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 import argparse
 import os
-import sys
 import subprocess
+import sys
+
 
 def run_command(command, cwd=None):
     process = subprocess.Popen(
