@@ -19,7 +19,7 @@ class X86Agent(avl.Agent):
     """
 
     # QEMU Binary
-    BIN = os.path.join(os.environ.get("QEMU_HOME"), "bin/qemu-system-x86_64")
+    BIN = os.path.join(os.environ.get("QEMU_HOME", os.path.expanduser("~")), "bin/qemu-system-x86_64")
 
     # Incoming request paramters
     REQUEST_PIPE = "./AVL_QEMU_IN"
