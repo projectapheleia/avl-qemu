@@ -48,3 +48,6 @@ fix = false
 
 [tool.ruff.mccabe]
 max-complexity = 30
+
+[project.scripts]
+install-qemu-avl-device = "avl_qemu.tools.install_qemu_avl_device:main"

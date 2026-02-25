@@ -48,12 +48,30 @@ Alternatively if you want to create a [virtual environment](https://docs.python.
 
 This script assumes you have [Graphviz](https://graphviz.org/download/) and appropriate simulator installed, so all examples and documentation will build out of the box.
 
-
 ```sh
 git clone https://github.com/projectapheleia/avl-qemu.git
 cd avl-qemu
 source avl-qemu.sh
 ```
+
+### Configuring and Building Custom QEMU
+
+AVL-QEMU relies on a custom device install of QEMU. This can only be done when you [build QEMU from source](https://www.qemu.org/download/).
+
+A script is provided to download, configure and build QEMU for the user from source.
+
+```sh
+usage: install-qemu-avl-device [-h] --path PATH [--clean] [--nproc NPROC]
+
+Git Clone and configure qemu with the custom avl device
+
+options:
+  -h, --help     show this help message and exit
+  --path PATH    Install Path
+  --clean        Clean existing installation
+  --nproc NPROC  Number of processors to use when building QEMU (default: 16)
+```
+:w
 
 ## 📖 Documentation
 
