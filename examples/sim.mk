@@ -5,8 +5,11 @@
 
 # Makefile
 
-# HDL source files
+# HDL source files: those of config.mk, if the example has one, otherwise the common DUT
+-include $(CURDIR)/config.mk
+ifeq ($(VERILOG_SOURCES),)
 VERILOG_SOURCES      += $(CURDIR)/../common/rtl/example_hdl.sv
+endif
 VERILOG_INCLUDE_DIRS +=
 COMPILE_ARGS         +=
 

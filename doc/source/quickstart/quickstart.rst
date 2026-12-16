@@ -158,6 +158,10 @@ A passing run ends with:
 The ``examples/system`` example runs an x86, a RISC-V and an Arm CPU in one simulation, sharing the memory of the DUT. \
 It needs QEMU built for all three guests.
 
+The ``examples/amba`` example drives the loads and stores of an Arm CPU onto an AXI and an APB bus, using the \
+`avl-axi <https://github.com/projectapheleia/avl-axi>`_ and `avl-apb <https://github.com/projectapheleia/avl-apb>`_ UVCs. \
+Both are installed by ``avl-qemu.sh`` and by ``pip install .[dev]``. See :doc:`/integration/integration`.
+
 To run all examples, with a pass / fail summary and the output of each in its own ``sim.log``:
 
 .. code-block:: bash

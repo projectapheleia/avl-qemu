@@ -173,6 +173,11 @@ static const MemoryRegionOps avl_ops = {
         .min_access_size = 1,
         .max_access_size = 8,
     },
+    /* Without this QEMU splits a 64-bit access into two of 32 bits */
+    .impl = {
+        .min_access_size = 1,
+        .max_access_size = 8,
+    },
 };
 
 static void avl_realize(DeviceState *dev, Error **errp) {

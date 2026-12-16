@@ -74,7 +74,7 @@ Set `QEMU_HOME` in every terminal that runs a simulation. To rebuild into an exi
 
 ### 4. Run an example
 
-The same test runs on each architecture, from `examples/x86`, `examples/riscv` and `examples/arm`. `examples/system` runs all three CPUs in one simulation, sharing the memory of the DUT.
+The same test runs on each architecture, from `examples/x86`, `examples/riscv` and `examples/arm`. `examples/system` runs all three CPUs in one simulation, sharing the memory of the DUT. `examples/amba` drives the loads and stores of an Arm CPU onto an AXI and an APB bus with the [avl-axi](https://github.com/projectapheleia/avl-axi) and [avl-apb](https://github.com/projectapheleia/avl-apb) UVCs.
 
 ```sh
 cd examples/riscv

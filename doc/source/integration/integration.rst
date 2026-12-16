@@ -68,6 +68,60 @@ of the memory of the DUT. The section a store or load belongs to can be seen in 
     The CPUs are not synchronised with each other, only with the simulation. Each QEMU runs at its own speed between \
     its accesses, so the order in which the accesses of different CPUs reach the DUT can change from run to run.
 
+Bus UVCs
+--------
+
+The callbacks of a range are coroutines, so they can run the sequence of a bus UVC. The software then generates the traffic \
+of the bus, in place of a sequence of random items.
+
+The ``examples/amba`` example has an Arm CPU, an `avl-axi <https://github.com/projectapheleia/avl-axi>`_ agent and an \
+`avl-apb <https://github.com/projectapheleia/avl-apb>`_ agent. The HDL is only the two interfaces. Each UVC is both ends of its bus: \
+its manager (requester) is driven by the CPU, and its subordinate (completer) is a memory.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Range
+      - Address
+      - Bus
+      - Kind
+    * - ``axi_memory``
+      - ``0x0F000000``
+      - AXI, 64-bit data
+      - Speculative: the transactions of a burst of loads or stores are outstanding together, each with its own ID
+    * - ``apb_registers``
+      - ``0x0F100000``
+      - APB, 32-bit data
+      - Blocking: the CPU waits for each transfer
+
+A callback is given the address and the size in bytes of an access of the CPU. It converts them to what the bus carries:
+
+- The address is made relative to the start of the range.
+- An access wider than the bus, or not aligned to its size, is split into transfers the bus can carry.
+- The data and the strobes are moved to the byte lanes of the address. An APB transfer is always of a whole word, \
+  so its address is aligned and the strobes select the bytes.
+
+The sequences of the UVCs are set to generate no items of their own (``n_items`` of 0). The callbacks wait for the reset of the buses \
+to end, as QEMU starts with the simulation.
+
+.. literalinclude:: ../../../examples/amba/cocotb/example.py
+    :language: python
+    :pyobject: example_env
+
+The test configures the two UVCs:
+
+.. literalinclude:: ../../../examples/amba/cocotb/example.py
+    :language: python
+    :pyobject: test
+
+Each UVC writes a trace of its transactions (``env.axi.wtrace.csv``, ``env.axi.rtrace.csv`` and ``env.apb.trace.csv``), \
+and the buses are in the VCD.
+
+The HDL sources of an example are those of its ``config.mk``, when it has one. That of this example adds the interfaces of the UVCs:
+
+.. literalinclude:: ../../../examples/amba/config.mk
+    :language: make
+
 Speculative Ranges
 ------------------
 

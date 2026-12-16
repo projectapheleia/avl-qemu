@@ -7,12 +7,14 @@
 #   ARCH     - the flags which select the architecture, for the compiler and the assembler
 #   CMODEL   - the code model flags, for the compiler only
 #   LDFLAGS  - the linker flags
+#   MAIN     - the test, by default the one common to every example
 
 # clang and lld build for any architecture on any host, so the flow is the same on Linux and macOS
 CC      = clang
 LD      = ld.lld
 KERNEL  = kernel.elf
 COMMON  = ../../common/c
+MAIN   ?= $(COMMON)/main.c
 
 # C Flags: freestanding, no standard libs
 CFLAGS  = $(TARGET) $(ARCH) $(CMODEL) -ffreestanding -O2 -Wall -fno-stack-protector -I$(COMMON)
@@ -35,7 +37,7 @@ $(OBJS): | toolchain
 $(KERNEL): $(OBJS) linker.ld
 	$(LD) $(LDFLAGS) -o $(KERNEL) $(OBJS)
 
-main.o: $(COMMON)/main.c $(COMMON)/platform.h
+main.o: $(MAIN) $(COMMON)/platform.h
 	$(CC) $(CFLAGS) -c $< -o $@
 
 %.o: %.c $(COMMON)/platform.h

@@ -6,6 +6,7 @@
 - RISC-V support: `RiscvAgent`, for the 64-bit virt machine, and a RISC-V example
 - Arm support: `ArmAgent`, for the 64-bit (AArch64) virt machine, and an Arm example
 - Multiple agents in one simulation: the pipes and ranges file are named after the agent. `examples/system` runs an x86, a RISC-V and an Arm CPU sharing one DUT
+- `examples/amba`: an Arm CPU whose loads and stores are driven onto an AXI and an APB bus by the avl-axi and avl-apb UVCs
 - `ranges_file` factory variable of the agent
 - `QemuAgent`, the base class common to every architecture
 - `install-qemu-avl-device --arch` selects the guest architectures QEMU is built for
@@ -17,6 +18,7 @@
 
 ### Changed
 - The QEMU device is no longer a PCI device, so it can be added to any machine. Existing QEMU builds must be rebuilt
+- A 64-bit access of the software is one access of a range. QEMU split it into two 32-bit accesses before. Existing QEMU builds must be rebuilt
 - The example DUT, testbench and C test are shared by the examples of every architecture
 - A failure of the link between QEMU and AVL stops the test with the cause, instead of hanging
 - Example C test builds with clang and lld on Linux and macOS
