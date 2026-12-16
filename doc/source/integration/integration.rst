@@ -10,14 +10,41 @@ Python Integration
 
 AVL-QEMU is simple to integrate by:
 
-- Instancing the Agent :doc:`/modules/avl_qemu._x86`
+- Instancing the Agent of the architecture of the guest
 
 - Implementing async read and write callbacks
 
 - Declaring active memory ranges associated with the callbacks
 
 
-.. literalinclude:: ../../../examples/x86/cocotb/example.py
+The agents are:
+
+.. list-table::
+    :header-rows: 1
+
+    * - Agent
+      - Guest
+      - QEMU machine
+      - How the software exits QEMU
+    * - :doc:`X86Agent </modules/avl_qemu._x86>`
+      - x86
+      - PC
+      - ``isa-debug-exit`` device at I/O port ``0x501``. Writing ``0x10`` passes.
+    * - :doc:`RiscvAgent </modules/avl_qemu._riscv>`
+      - RISC-V, 64-bit
+      - ``virt``, without firmware
+      - Test device at ``0x100000``. Writing ``0x5555`` passes.
+    * - :doc:`ArmAgent </modules/avl_qemu._arm>`
+      - Arm, 64-bit (AArch64)
+      - ``virt``, with a Cortex-A57, without firmware
+      - Semihosting call ``SYS_EXIT``. Exiting with the code ``0`` passes.
+
+All agents share the behaviour of :doc:`QemuAgent </modules/avl_qemu._agent>`. The examples use one environment for every guest, and pass it the agent:
+
+.. literalinclude:: ../../../examples/riscv/cocotb/example.py
+    :language: python
+
+.. literalinclude:: ../../../examples/common/cocotb/example_env.py
     :language: python
 
 
@@ -72,8 +99,8 @@ The DUT of the example is a memory with separate store and load channels. Every 
 four cycles later, so the loads and stores of the software running on QEMU can be seen in the waveforms of the simulation, \
 along with the number outstanding on each channel. The callbacks of the example return when the response arrives.
 
-When the example is run with Verilator the signals are written to ``examples/x86/dump.vcd``. \
-The waveforms below are taken from that file. The testbench drives requests on the falling edge of the clock.
+When an example is run with Verilator the signals are written to its ``dump.vcd``. \
+The waveforms below are taken from that file, and are the same for every guest. The testbench drives requests on the falling edge of the clock.
 
 **Blocking range**
 
@@ -143,14 +170,24 @@ Developing C-Tests
 C-Tests are written and developed exactly as you would for any embedded software. The provided example \
 uses bare-metal, but using any of the OS libraries supported in QEMU is equally valid.
 
-The example provides:
+The test of the examples is in ``examples/common/c``:
+
+- main.c (the test case, common to every guest)
+
+- platform.h (the console and exit services the test needs from the machine)
+
+- common.mk (builds the test with clang and lld)
+
+Each guest then provides, in its ``c`` directory:
 
 - boot.s (simple boot script)
 
-- linker.ld (linker script placing the memory range hooked by AVL)
+- linker.ld (linker script placing the test in the RAM of the machine, and the memory range hooked by AVL)
 
-- main.c (the test case)
+- platform.c (the console and exit code of the machine)
 
-- Makefile
+- Makefile (the compiler target and flags of the guest)
 
-
+The memory range hooked by AVL must be at an address the machine does not use. The x86 and RISC-V examples use ``0x4000000``. \
+The Arm virt machine has flash there, so the Arm example uses ``0x0F000000``. The address is set by ``avl_buffer`` in linker.ld \
+and passed to the environment of the example.

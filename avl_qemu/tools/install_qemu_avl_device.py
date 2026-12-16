@@ -48,6 +48,10 @@ def run_command(command: list[str], cwd: str | None = None) -> int:
         print(f"--- Command Failed (Exit Code: {process.returncode}) ---")
     return process.returncode
 
+# QEMU system emulators which can be built, by the architecture of the guest
+TARGETS = {"arm": "aarch64", "riscv": "riscv64", "x86": "x86_64"}
+
+
 def main() -> int:
     """
     Clone QEMU into ``--path``, add the AVL device and build it.
@@ -61,7 +65,11 @@ def main() -> int:
     parser.add_argument("--clean", action="store_true", help="Clean existing installation")
     parser.add_argument("--nproc", type=int, default=nproc, help="Number of processors to use when building QEMU (default: all)")
 
+    parser.add_argument("--arch", nargs="+", choices=sorted(TARGETS), default=sorted(TARGETS),
+                        help="Guest architectures to build QEMU for (default: all)")
+
     args = parser.parse_args()
+    targets = [TARGETS[a] for a in args.arch]
 
     # Check if the path already exists and clean it if --clean is specified
     if os.path.exists(args.path):
@@ -103,13 +111,13 @@ def main() -> int:
     try:
         with open(meson_build_file, "a") as f:
             f.write("\n# AVL device\n")
-            f.write("system_ss.add(when: 'CONFIG_PCI', if_true: files('avl.c'))\n")
+            f.write("system_ss.add(files('avl.c'))\n")
     except Exception as e:
         print(f"Error writing to meson.build file: {e}")
         return 1
 
     print("Configuring and building qemu with the custom device...")
-    cmd = ["../configure", "--enable-plugins", "--target-list=x86_64-softmmu", "--disable-werror"]
+    cmd = ["../configure", "--enable-plugins", "--target-list=" + ",".join(f"{t}-softmmu" for t in targets), "--disable-werror", "--disable-docs"]
     cwd = os.path.join(args.path, "build")
     os.makedirs(cwd, exist_ok=True)
     if run_command(cmd, cwd=cwd) != 0:
@@ -124,14 +132,15 @@ def main() -> int:
         print(f"Error creating install directory: {install_dir}")
         return 1
 
-    # On macOS the bundle only holds the unsigned binary - link the signed one so QEMU_HOME/bin is the same on every host
-    qemu_bin = os.path.join(install_dir, "bin", "qemu-system-x86_64")
-    built_bin = os.path.join(cwd, "qemu-system-x86_64")
-    if not os.path.exists(qemu_bin):
-        if not os.path.exists(built_bin):
-            print(f"Error: QEMU binary not found: {built_bin}")
-            return 1
-        os.symlink(os.path.abspath(built_bin), qemu_bin)
+    # On macOS the bundle only holds the unsigned binaries - link the signed ones so QEMU_HOME/bin is the same on every host
+    for target in targets:
+        qemu_bin = os.path.join(install_dir, "bin", f"qemu-system-{target}")
+        built_bin = os.path.join(cwd, f"qemu-system-{target}")
+        if not os.path.exists(qemu_bin):
+            if not os.path.exists(built_bin):
+                print(f"Error: QEMU binary not found: {built_bin}")
+                return 1
+            os.symlink(os.path.abspath(built_bin), qemu_bin)
 
     print(f"Install successful. To use: export QEMU_HOME={os.path.abspath(install_dir)}")
     return 0

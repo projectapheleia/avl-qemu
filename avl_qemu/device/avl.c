@@ -3,16 +3,20 @@
  *
  * Description:
  * Apheleia Verification Library QEMU memory hook device
+ *
+ * A bus-less device, so it can be added to any machine of any architecture.
+ * It maps the ranges of its map file into the system memory and forwards
+ * accesses to them to AVL.
  */
 
 #include "qemu/osdep.h"
-#include "hw/pci/pci.h"
-#include "hw/pci/pci_device.h"
+#include "hw/qdev-core.h"
 #include "hw/qdev-properties.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
 #include "qemu/notify.h"
 #include "sysemu/sysemu.h"
+#include "exec/memory.h"
 #include "exec/address-spaces.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -47,7 +51,7 @@ typedef struct AvlRegion {
 } AvlRegion;
 
 struct AvlDevice {
-    PCIDevice parent_obj;
+    DeviceState parent_obj;
     char *file_path;
     int out_fd;
     int in_fd;
@@ -171,8 +175,8 @@ static const MemoryRegionOps avl_ops = {
     },
 };
 
-static void avl_realize(PCIDevice *pdev, Error **errp) {
-    AvlDevice *s = AVL_DEVICE(pdev);
+static void avl_realize(DeviceState *dev, Error **errp) {
+    AvlDevice *s = AVL_DEVICE(dev);
     char out_path[256], in_path[256];
     uint64_t addr[MAX_REGIONS], size[MAX_REGIONS];
     uint64_t a, sz;
@@ -282,23 +286,19 @@ static Property avl_properties[] = {
 
 static void avl_class_init(ObjectClass *klass, void *data) {
     DeviceClass *dc = DEVICE_CLASS(klass);
-    PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
-    k->realize = avl_realize;
-    k->vendor_id = 0x1234;
-    k->device_id = 0x5678;
-    k->class_id = PCI_CLASS_OTHERS;
+    dc->realize = avl_realize;
+    dc->desc = "AVL memory hook";
+    /* The regions stay mapped for the life of QEMU */
+    dc->hotpluggable = false;
+    set_bit(DEVICE_CATEGORY_MISC, dc->categories);
     device_class_set_props(dc, avl_properties);
 }
 
 static const TypeInfo avl_info = {
     .name          = TYPE_AVL_DEVICE,
-    .parent        = TYPE_PCI_DEVICE,
+    .parent        = TYPE_DEVICE,
     .instance_size = sizeof(AvlDevice),
     .class_init    = avl_class_init,
-    .interfaces = (InterfaceInfo[]) {
-        { INTERFACE_CONVENTIONAL_PCI_DEVICE },
-        { },
-    },
 };
 
 static void avl_register_types(void) {

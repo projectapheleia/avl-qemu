@@ -1,7 +1,7 @@
 // Copyright 2025 Apheleia
 //
 // Description:
-// Apheleia Verification Library QEMU x86 example
+// Apheleia Verification Library QEMU example
 //
 // A memory with separate store and load channels. Every request carries an ID
 // and is answered LATENCY cycles later, so several requests can be outstanding.

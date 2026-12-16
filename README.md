@@ -21,6 +21,7 @@ AVL-QEMU supports CocoTB2.0 https://docs.cocotb.org/en/development/upgrade-2.0.h
 
 ## Component Features
 
+- x86, RISC-V and Arm guests
 - Custom address map device integration to QEMU with dedicated, time-consuming read and write callbacks
 - File system PIPE interface between QEMU and AVL / CocoTB
 - Speculative ranges, checked in the background, for multiple outstanding loads and stores from a single CPU
@@ -46,12 +47,12 @@ macOS ([Homebrew](https://brew.sh/)):
 ```sh
 xcode-select --install
 brew install python ninja pkgconf glib pixman \
-    lld verilator graphviz
+    llvm lld verilator graphviz
 ```
 
 ### 2. Install AVL-QEMU
 
-This creates a [virtual environment](https://docs.python.org/3/library/venv.html), installs AVL-QEMU in editable mode with all dependencies and selects Verilator as the default simulator. Source it again in every new terminal.
+This creates a [virtual environment](https://docs.python.org/3/library/venv.html), installs AVL-QEMU in editable mode with all dependencies and selects Verilator as the default simulator. Source it again in every new terminal. On macOS it also puts the LLVM of Homebrew on the `PATH`, so that one compiler builds the example software for every architecture.
 
 ```sh
 git clone https://github.com/projectapheleia/avl-qemu.git
@@ -61,7 +62,7 @@ source avl-qemu.sh
 
 ### 3. Build QEMU with the AVL device
 
-AVL-QEMU relies on a custom QEMU device, which can only be added when you [build QEMU from source](https://www.qemu.org/download/). The `install-qemu-avl-device` command clones QEMU, adds the device and builds it. The build takes several minutes.
+AVL-QEMU relies on a custom QEMU device, which can only be added when you [build QEMU from source](https://www.qemu.org/download/). The `install-qemu-avl-device` command clones QEMU, adds the device and builds it for x86, RISC-V and Arm guests. The build takes several minutes. Use `--arch` to build only the architectures you need.
 
 ```sh
 install-qemu-avl-device --path ~/qemu-avl
@@ -70,10 +71,12 @@ export QEMU_HOME=~/qemu-avl/build/qemu-bundle/usr/local
 
 Set `QEMU_HOME` in every terminal that runs a simulation. To rebuild into an existing path add `--clean`, which deletes that directory first.
 
-### 4. Run the example
+### 4. Run an example
+
+The same test runs on each architecture, from `examples/x86`, `examples/riscv` and `examples/arm`.
 
 ```sh
-cd examples/x86
+cd examples/riscv
 make sim
 ```
 

@@ -1,9 +1,13 @@
+/*
+ * Copyright 2025 Apheleia
+ *
+ * Description:
+ * Apheleia Verification Library QEMU example test, common to every architecture
+ */
+
 #include <stdint.h>
 
-#define PORT 0x3f8
-#define DEBUG_EXIT_PORT 0x501
-#define STATUS_PASS 0x10
-#define STATUS_FAIL 0x01
+#include "platform.h"
 
 /* Index of the first word of the speculative range, and the length of the burst test */
 #define SPECULATIVE 512
@@ -12,20 +16,15 @@
 /* The memory hooked by AVL - placed by the linker script */
 extern volatile uint32_t avl_buffer[1024];
 
-/* Low-level hardware output */
-static inline void outb(uint16_t port, uint8_t val) {
-    asm volatile ( "outb %b0, %w1" : : "a"(val), "Nd"(port) : "memory");
-}
-
 /* Simple Print Function */
 void kprint(const char* str) {
     while (*str) {
-        outb(PORT, *str++);
+        platform_putc(*str++);
     }
 }
 
 /* Entry point called by boot.s */
-void main() {
+void main(void) {
     kprint("Hello from Bare Metal!\n");
 
     kprint("Testing 32-bit write / read of 0x41\n");
@@ -34,7 +33,7 @@ void main() {
         kprint("Read back success: Got 'A'\n");
     } else {
         kprint("Read back failed! Check AVL map.\n");
-        outb(DEBUG_EXIT_PORT, STATUS_FAIL);
+        platform_exit(0);
     }
 
     kprint("Testing 32-bit write / read of 0xCAFEBABE\n");
@@ -43,7 +42,7 @@ void main() {
         kprint("Read back success: Got 0xCAFEBABE\n");
     } else {
         kprint("Read back failed! Check AVL map.\n");
-        outb(DEBUG_EXIT_PORT, STATUS_FAIL);
+        platform_exit(0);
     }
 
     /* Reads of the speculative range (second half of the buffer) do not wait for each other */
@@ -59,12 +58,11 @@ void main() {
         kprint("Burst read back success\n");
     } else {
         kprint("Burst read back failed!\n");
-        outb(DEBUG_EXIT_PORT, STATUS_FAIL);
+        platform_exit(0);
     }
 
-    /* Shutdown QEMU via the debug-exit device we added in the Makefile */
     kprint("Exiting QEMU...\n");
-    outb(DEBUG_EXIT_PORT, STATUS_PASS);
+    platform_exit(1);
 
     while(1);
 }

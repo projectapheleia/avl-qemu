@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Added
+- RISC-V support: `RiscvAgent`, for the 64-bit virt machine, and a RISC-V example
+- Arm support: `ArmAgent`, for the 64-bit (AArch64) virt machine, and an Arm example
+- `QemuAgent`, the base class common to every architecture
+- `install-qemu-avl-device --arch` selects the guest architectures QEMU is built for
 - Speculative ranges: loads answered from a prediction and checked in the background, and stores posted, giving multiple outstanding accesses
 - QEMU flushes the agent at exit, so it cannot exit until every access has completed
 - macOS (Apple Silicon) support
@@ -10,6 +14,8 @@
 - WaveDrom waveforms in the integration documentation
 
 ### Changed
+- The QEMU device is no longer a PCI device, so it can be added to any machine. Existing QEMU builds must be rebuilt
+- The example DUT, testbench and C test are shared by the examples of every architecture
 - A failure of the link between QEMU and AVL stops the test with the cause, instead of hanging
 - Example C test builds with clang and lld on Linux and macOS
 

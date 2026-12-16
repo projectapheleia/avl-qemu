@@ -16,10 +16,19 @@ Supported Platforms
 
 - macOS (Apple Silicon)
 
+Supported Guests
+----------------
+
+- x86, on the PC machine of QEMU
+
+- RISC-V, 64-bit, on the virt machine of QEMU
+
+- Arm, 64-bit (AArch64), on the virt machine of QEMU
+
 Step 1: Install the Tools
 -------------------------
 
-You need Python 3.10 or later, an HDL simulator, the tools to build QEMU from source, and `clang <https://clang.llvm.org/>`_ with `lld <https://lld.llvm.org/>`_ for the example C test.
+You need Python 3.10 or later, an HDL simulator, the tools to build QEMU from source, and `clang <https://clang.llvm.org/>`_ with `lld <https://lld.llvm.org/>`_ for the example software.
 
 The commands below use `Verilator <https://www.veripool.org/verilator/>`_ as the simulator. Any simulator supported by cocotb can be used instead.
 
@@ -37,7 +46,7 @@ The commands below use `Verilator <https://www.veripool.org/verilator/>`_ as the
 
     xcode-select --install
     brew install python ninja pkgconf glib pixman \
-        lld verilator graphviz
+        llvm lld verilator graphviz
 
 `Graphviz <https://graphviz.org/download/>`_ is only needed to build the documentation.
 
@@ -54,6 +63,8 @@ and select Verilator as the default simulator. Source it from the top of the rep
     source avl-qemu.sh
 
 Source the script again in every new terminal.
+
+On macOS the script also puts the LLVM of Homebrew on the ``PATH``, so that one compiler builds the example software for every architecture.
 
 If you only want the library, and not the examples, it can be installed directly:
 
@@ -73,8 +84,8 @@ Step 3: Build QEMU With the AVL Device
 
 AVL-QEMU relies on a custom QEMU device, ``avl-hook``, which can only be added when QEMU is built from source.
 
-The ``install-qemu-avl-device`` command, installed in step 2, clones QEMU, adds the device and builds it. \
-The build takes several minutes.
+The ``install-qemu-avl-device`` command, installed in step 2, clones QEMU, adds the device and builds it for every supported guest. \
+The build takes several minutes. Use ``--arch`` to build only the guests you need.
 
 .. code-block:: bash
 
@@ -91,18 +102,22 @@ To check the build:
 .. code-block:: bash
 
     $QEMU_HOME/bin/qemu-system-x86_64 -device help | grep avl-hook
+    $QEMU_HOME/bin/qemu-system-riscv64 -device help | grep avl-hook
+    $QEMU_HOME/bin/qemu-system-aarch64 -device help | grep avl-hook
 
 The options of the command are:
 
 .. code-block:: text
 
     usage: install-qemu-avl-device [-h] --path PATH [--clean] [--nproc NPROC]
+                                   [--arch {arm,riscv,x86} [{arm,riscv,x86} ...]]
 
     options:
       -h, --help     show this help message and exit
       --path PATH    Install Path
       --clean        Clean existing installation
       --nproc NPROC  Number of processors to use when building QEMU (default: all)
+      --arch         Guest architectures to build QEMU for (default: all)
 
 .. warning::
 
@@ -111,12 +126,15 @@ The options of the command are:
 
 See :doc:`install-qemu-avl-device </modules/avl_qemu.tools.install_qemu_avl_device>` for more information.
 
-Step 4: Run the Example
------------------------
+Step 4: Run an Example
+----------------------
+
+There is one example for each guest: ``examples/x86``, ``examples/riscv`` and ``examples/arm``. They run the same C test against the same DUT. \
+Only the boot code, the linker script and the console and exit code of the machine differ.
 
 .. code-block:: bash
 
-    cd examples/x86
+    cd examples/riscv
     make sim
 
 This compiles the bare-metal C test into ``c/kernel.elf``, builds the simulation and runs it. The simulation starts QEMU, \
@@ -152,7 +170,7 @@ To clean up:
     make clean
 
 If using Verilator all examples generate `vcd <https://en.wikipedia.org/wiki/Value_change_dump>`_ files. The loads and stores of the C test, \
-and the number outstanding, can be seen on the bus of the DUT in ``examples/x86/dump.vcd``. See :doc:`/integration/integration` for annotated waveforms.
+and the number outstanding, can be seen on the bus of the DUT in the ``dump.vcd`` of the example. See :doc:`/integration/integration` for annotated waveforms.
 
 Troubleshooting
 ---------------
@@ -170,7 +188,7 @@ Troubleshooting
     The compiler or linker for the C test is missing. Install the tools in step 1.
 
 ``QEMU exited with code 3``
-    The C test reported a failure. The ``[QEMU]`` lines in the log show which check failed.
+    The C test reported a failure, on either guest. The ``[QEMU]`` lines in the log show which check failed.
 
 Building The Docs
 -----------------

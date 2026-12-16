@@ -26,6 +26,16 @@ done
 
 popd 1>/dev/null
 
+# Example software setup
+# clang and lld build the example software for every architecture. On macOS the clang of Xcode
+# only targets x86 and Arm, so use the LLVM of Homebrew when it is installed.
+if command -v brew &> /dev/null; then
+    LLVM_BIN="$(brew --prefix llvm 2>/dev/null)/bin"
+    if [ -x "$LLVM_BIN/clang" ]; then
+        export PATH="$LLVM_BIN:$PATH"
+    fi
+fi
+
 # Default Simulation setup
 export CXXFLAGS=${CXXFLAGS:--std=c++17}
 export PYTHONPATH=${PYTHONPATH}

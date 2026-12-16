@@ -6,13 +6,13 @@
 # Makefile
 
 # HDL source files
-VERILOG_SOURCES      += $(CURDIR)/rtl/example_hdl.sv
+VERILOG_SOURCES      += $(CURDIR)/../common/rtl/example_hdl.sv
 VERILOG_INCLUDE_DIRS +=
 COMPILE_ARGS         +=
 
 # TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
 TOPLEVEL             := example_hdl
-PYTHONPATH           := $(CURDIR)/cocotb
+PYTHONPATH           := $(CURDIR)/cocotb:$(CURDIR)/../common/cocotb
 export PYTHONPATH
 
 # COCOTB_TEST_MODULES is the basename of the Python test file(s)
@@ -43,5 +43,5 @@ $(COCOTB_RESULTS_FILE): | pre_sim
 
 clean::
 	$(MAKE) -C c clean
-	rm -rf cocotb/__pycache__/
+	rm -rf cocotb/__pycache__/ ../common/cocotb/__pycache__/
 	rm -rf *.txt *.xml *.json *.csv *.yaml *.vcd *.png sim.log html transcript modelsim.ini ucli.key

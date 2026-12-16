@@ -29,7 +29,7 @@
 
   <rect class="block" x="342" y="74" width="170" height="84" rx="8"/>
   <text class="title" x="427" y="111">Guest software</text>
-  <text class="sub" x="427" y="132">C test on emulated x86</text>
+  <text class="sub" x="427" y="132">C test on emulated CPU</text>
 
   <path class="wire" d="M222,116 H338" marker-start="url(#head)" marker-end="url(#head)"/>
   <text class="label" x="280" y="105">load / store</text>
@@ -51,8 +51,8 @@
   <text class="label" x="190" y="270" style="text-anchor: start">response ↑ read data</text>
 
   <rect class="accent" x="48" y="344" width="170" height="84" rx="8"/>
-  <text class="title" x="133" y="381">avl_qemu.X86Agent</text>
-  <text class="sub" x="133" y="402">pipe handler</text>
+  <text class="title" x="133" y="381">avl_qemu agent</text>
+  <text class="sub" x="133" y="402">one per architecture</text>
 
   <path class="wire" d="M222,386 H384" marker-start="url(#head)" marker-end="url(#head)"/>
   <text class="label" x="303" y="375">read / write callbacks</text>
