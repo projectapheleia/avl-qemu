@@ -11,6 +11,8 @@
 #include "hw/qdev-properties.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
+#include "qemu/notify.h"
+#include "sysemu/sysemu.h"
 #include "exec/address-spaces.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -27,7 +29,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(AvlDevice, AVL_DEVICE)
 typedef struct {
     uint64_t addr;
     uint32_t size;
-    uint32_t type;      /* 1: Read, 2: Write */
+    uint32_t type;      /* 1: Read, 2: Write, 3: Flush */
     uint64_t data;
     uint32_t region_id;
 } __attribute__((packed)) AccessPacket;
@@ -51,7 +53,11 @@ struct AvlDevice {
     int in_fd;
     AvlRegion regions[MAX_REGIONS];
     int num_regions;
+    Notifier exit_notifier;
 };
+
+/* Set once the link to AVL has failed - nothing more is sent */
+static bool avl_link_down;
 
 /*
  * Transfer exactly len bytes, retrying on EINTR and short transfers.
@@ -83,6 +89,7 @@ static bool avl_xfer(int fd, void *buf, size_t len, bool is_write) {
 static void avl_link_fail(const char *what, hwaddr addr) {
     error_report("avl-hook: %s failed at 0x%" HWADDR_PRIx ": %s",
                  what, addr, errno ? strerror(errno) : "pipe closed");
+    avl_link_down = true;
     exit(1);
 }
 
@@ -109,6 +116,7 @@ static uint64_t avl_read(void *opaque, hwaddr addr, unsigned size) {
     }
     if (!res.success) {
         error_report("avl-hook: read at 0x%" PRIx64 " rejected by AVL", req.addr);
+        avl_link_down = true;
         exit(1);
     }
 
@@ -129,6 +137,27 @@ static void avl_write(void *opaque, hwaddr addr, uint64_t val, unsigned size) {
 
     if (!avl_xfer(s->out_fd, &req, sizeof(req), true)) {
         avl_link_fail("write request", req.addr);
+    }
+}
+
+/*
+ * QEMU is exiting. AVL may still be working on accesses which QEMU did not
+ * wait for, so ask it to flush and block until it answers. QEMU therefore
+ * cannot exit until every access has completed.
+ */
+static void avl_exit_notify(Notifier *n, void *data) {
+    AvlDevice *s = container_of(n, AvlDevice, exit_notifier);
+    AccessPacket req = { .type = 3 };
+    ResponsePacket res = {0};
+
+    if (avl_link_down || s->out_fd < 0 || s->in_fd < 0) {
+        return;
+    }
+
+    if (!avl_xfer(s->out_fd, &req, sizeof(req), true) ||
+        !avl_xfer(s->in_fd, &res, sizeof(res), false)) {
+        error_report("avl-hook: flush at exit failed: %s",
+                     errno ? strerror(errno) : "pipe closed");
     }
 }
 
@@ -241,6 +270,9 @@ static void avl_realize(PCIDevice *pdev, Error **errp) {
         memory_region_add_subregion_overlap(get_system_memory(), addr[i], &r->mr, 10);
     }
     s->num_regions = n;
+
+    s->exit_notifier.notify = avl_exit_notify;
+    qemu_add_exit_notifier(&s->exit_notifier);
 }
 
 static Property avl_properties[] = {

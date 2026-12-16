@@ -12,7 +12,9 @@ from collections.abc import Awaitable, Callable
 import avl
 import cocotb
 import cocotb.utils
-from cocotb.triggers import NextTimeStep, NullTrigger, Timer
+from cocotb.triggers import Event, NextTimeStep, NullTrigger, Timer
+
+from ._range import Range
 
 
 class X86Agent(avl.Agent):
@@ -27,7 +29,7 @@ class X86Agent(avl.Agent):
     REQUEST_PIPE = "./AVL_QEMU_IN"
     REQUEST_FMT = '<QIIQI'
     REQUEST_SIZE = struct.calcsize(REQUEST_FMT)
-    REQUEST_TYPE = {0: 'Fetch', 1: 'Load', 2: 'Store'}
+    REQUEST_TYPE = {1: 'Load', 2: 'Store', 3: 'Flush'}
 
     # Outgoing response parameters
     RESPONSE_PIPE = "./AVL_QEMU_OUT"
@@ -44,6 +46,9 @@ class X86Agent(avl.Agent):
 
     # Polling period for checking QEMU process status in nanoseconds
     POLL_PERIOD_NS = 10
+
+    # Maximum number of accesses outstanding at once on speculative ranges - further accesses wait for one to complete
+    MAX_OUTSTANDING = 16
 
     def __init__(self, name: str, parent: avl.Component) -> None:
         """
@@ -74,6 +79,20 @@ class X86Agent(avl.Agent):
         # Supported ranges
         self.ranges = []
 
+        # Accesses to speculative ranges which QEMU has not waited for: loads being checked and stores in progress
+        self.max_outstanding = avl.Factory.get_variable(f"{self.get_full_name()}.max_outstanding", self.MAX_OUTSTANDING)
+        self.outstanding_ = []
+        self.completed_ = Event()
+        self.speculative_loads = 0
+        self.posted_stores = 0
+        self.peak_outstanding = 0
+
+        # Set once QEMU has been started - there are no requests to poll for before then
+        self.started_ = Event()
+
+        # Set once the request handler has served every request and stopped
+        self.drained_ = Event()
+
         # Create QEMU instance for x86 architecture
         qemu_bin = avl.Factory.get_variable(f"{self.get_full_name()}.qemu_bin", self.BIN)
 
@@ -93,9 +112,30 @@ class X86Agent(avl.Agent):
         # Monitor / Handle memory access from qemu in a separate thread
         cocotb.start_soon(self._handle_pipe_())
 
-    def add_range(self, name: str, start: int, size: int, read_cb: Callable[[int, int], Awaitable[int]], write_cb: Callable[[int, int, int], Awaitable[None]]) -> None:
+    def add_range(
+        self,
+        name: str,
+        start: int,
+        size: int,
+        read_cb: Callable[[int, int], Awaitable[int]],
+        write_cb: Callable[[int, int, int], Awaitable[None]],
+        speculative: bool = False,
+        predict_cb: Callable[[int, int], int | None] | None = None,
+    ) -> None:
         """
         Add a memory range to the agent's configuration.
+
+        By default a read blocks QEMU until read_cb returns, so only one read is ever outstanding.
+
+        A speculative range lets QEMU run ahead. A read is answered at once with predicted data and read_cb
+        is called in the background, so several reads can be outstanding. The test fails if the data returned
+        by read_cb differs from the prediction. A store is posted: write_cb is also called in the background,
+        so several stores can be outstanding. Accesses to the same addresses stay in order, and QEMU cannot
+        exit until every outstanding access has completed. Only mark a range speculative if its contents are predictable:
+        memory-like ranges are, registers which change on their own (status, counters, read-to-clear) are not.
+
+        The prediction is the last data written to, or read from, each address. An address which has not been
+        accessed yet cannot be predicted, and its first read blocks. Supply predict_cb to use your own model.
 
         :param name: The name of the memory range.
         :type name: str
@@ -107,10 +147,14 @@ class X86Agent(avl.Agent):
         :type read_cb: Callable[[int, int], Awaitable[int]]
         :param write_cb: async callback (addr, size, data) for write operations on this range.
         :type write_cb: Callable[[int, int, int], Awaitable[None]]
+        :param speculative: answer reads from a prediction and check them in the background.
+        :type speculative: bool
+        :param predict_cb: callback (addr, size) returning the predicted data, or None to block. Implies speculative. It must not consume time.
+        :type predict_cb: Callable[[int, int], int | None] | None
         :return: None
         """
 
-        self.ranges.append((name, start, size, read_cb, write_cb))
+        self.ranges.append(Range(name, start, size, read_cb, write_cb, speculative or predict_cb is not None, predict_cb))
 
     def _open_pipe_(self) -> None:
         """
@@ -157,33 +201,39 @@ class X86Agent(avl.Agent):
         Any failure while reading or serving a request kills QEMU and is reported by run_phase.
         """
 
-        while True:
-            # Pipes are closed once QEMU has exited
-            if self.pipes["in"]["fd"] is None:
-                break
+        try:
+            # Polling consumes no simulation time, so it must not start before QEMU can send a request
+            await self.started_.wait()
 
-            # Only an empty pipe is expected here - any other error is a broken link
-            try:
-                data = os.read(self.pipes["in"]["fd"], self.REQUEST_SIZE)
-            except BlockingIOError:
-                if self.qemu_proc and self.qemu_proc.poll() is not None:
+            while True:
+                # Pipes are closed once QEMU has exited
+                if self.pipes["in"]["fd"] is None:
                     break
-                await NullTrigger()
-                continue
-            except OSError as e:
-                self._abort_(e)
-                break
 
-            if not data:
-                await NextTimeStep()
-                continue
+                # Only an empty pipe is expected here - any other error is a broken link
+                try:
+                    data = os.read(self.pipes["in"]["fd"], self.REQUEST_SIZE)
+                except BlockingIOError:
+                    if self.qemu_proc and self.qemu_proc.poll() is not None:
+                        break
+                    await NullTrigger()
+                    continue
+                except OSError as e:
+                    self._abort_(e)
+                    break
 
-            # A failed request cannot be recovered - QEMU may be blocked waiting on the response
-            try:
-                await self._dispatch_(data)
-            except Exception as e:
-                self._abort_(e)
-                break
+                if not data:
+                    await NextTimeStep()
+                    continue
+
+                # A failed request cannot be recovered - QEMU may be blocked waiting on the response
+                try:
+                    await self._dispatch_(data)
+                except Exception as e:
+                    self._abort_(e)
+                    break
+        finally:
+            self.drained_.set()
 
     async def _dispatch_(self, data: bytes) -> None:
         """
@@ -201,22 +251,175 @@ class X86Agent(avl.Agent):
         # Unpack the packet
         addr, size, type_, data_, region_id = struct.unpack(self.REQUEST_FMT, data)
 
+        if type_ == 3: # FLUSH
+            # QEMU is about to exit - hold it until every outstanding access has completed
+            await self._wait_idle_()
+            self._respond_(0)
+            return
+
         if region_id >= len(self.ranges):
             raise ValueError(f"Request from QEMU for unknown region {region_id} (addr=0x{addr:x})")
 
-        name, _start, _size, read_cb, write_cb = self.ranges[region_id]
+        r = self.ranges[region_id]
 
         if type_ == 2: # STORE
-            await write_cb(addr, size, data_)
-        else: # LOAD
-            rdata = await read_cb(addr, size)
+            # Accesses to the same data stay in order
+            await self._wait_overlap_(addr, size)
+            self._record_(r, addr, size, data_)
 
-            if not isinstance(rdata, int) or rdata < 0 or rdata >> (8 * size):
-                raise ValueError(f"Read callback of range '{name}' returned {rdata!r} for a {size} byte read at 0x{addr:x}")
+            if not r.speculative:
+                # Blocking store - the next request is not served until the callback returns
+                await r.write_cb(addr, size, data_)
+                return
 
-            # Pack and write back to the pipe
-            response = struct.pack(self.RESPONSE_FMT, 1, rdata)
-            os.write(self.pipes["out"]["fd"], response)
+            # Posted store - the callback completes in the background
+            self.posted_stores += 1
+            await self._post_("store", addr, size, r.write_cb(addr, size, data_))
+            return
+
+        # LOAD
+        predicted = self._predict_(r, addr, size) if r.speculative else None
+
+        if predicted is None:
+            # Blocking read - QEMU waits for the callback
+            await self._wait_overlap_(addr, size)
+            rdata = await r.read_cb(addr, size)
+            self._check_data_(r, addr, size, rdata)
+            self._record_(r, addr, size, rdata)
+            self._respond_(rdata)
+            return
+
+        # Speculative read - QEMU continues on the prediction, the callback checks it in the background
+        self._check_data_(r, addr, size, predicted)
+        self.speculative_loads += 1
+        await self._post_("load", addr, size, self._check_read_(r, addr, size, predicted), respond=predicted)
+
+    async def _post_(self, kind: str, addr: int, size: int, access: Awaitable, respond: int | None = None) -> None:
+        """
+        Start an access in the background and track it until it completes.
+
+        The access starts after the outstanding accesses which overlap it, so accesses to the same data stay in order.
+
+        :param kind: "load" or "store".
+        :type kind: str
+        :param access: The awaitable which performs the access.
+        :type access: Awaitable
+        :param respond: Data to send to QEMU once the access is accepted, for a load.
+        :type respond: int | None
+        :return: None
+        """
+        while len(self.outstanding_) >= self.max_outstanding:
+            self.completed_.clear()
+            await self.completed_.wait()
+
+        if respond is not None:
+            self._respond_(respond)
+
+        after = [e for e in self.outstanding_ if self._overlap_(e, addr, size)]
+        entry = {"kind": kind, "addr": addr, "size": size, "done": Event()}
+        self.outstanding_.append(entry)
+        self.peak_outstanding = max(self.peak_outstanding, len(self.outstanding_))
+        cocotb.start_soon(self._run_posted_(entry, after, access))
+
+    async def _run_posted_(self, entry: dict, after: list[dict], access: Awaitable) -> None:
+        """
+        Run a posted access. A failure cannot be recovered, as QEMU has already continued, and fails the test.
+
+        :return: None
+        """
+        try:
+            for e in after:
+                await e["done"].wait()
+            await access
+        except Exception as e:
+            self._abort_(e)
+        finally:
+            self.outstanding_.remove(entry)
+            entry["done"].set()
+            self.completed_.set()
+
+    @staticmethod
+    def _overlap_(entry: dict, addr: int, size: int) -> bool:
+        """
+        :return: True if an outstanding access overlaps the given addresses.
+        :rtype: bool
+        """
+        return addr < entry["addr"] + entry["size"] and entry["addr"] < addr + size
+
+    async def _wait_overlap_(self, addr: int, size: int) -> None:
+        """
+        Wait for the outstanding accesses which overlap an access.
+
+        :return: None
+        """
+        for entry in list(self.outstanding_):
+            if self._overlap_(entry, addr, size):
+                await entry["done"].wait()
+
+    async def _wait_idle_(self) -> None:
+        """
+        Wait for every outstanding access to complete.
+
+        :return: None
+        """
+        while self.outstanding_:
+            await self.outstanding_[0]["done"].wait()
+
+    async def _check_read_(self, r: Range, addr: int, size: int, predicted: int) -> None:
+        """
+        Perform the real read of a speculative read and check it against the prediction.
+
+        :raises ValueError: If the data read differs from the prediction.
+        :return: None
+        """
+        rdata = await r.read_cb(addr, size)
+        if rdata != predicted:
+            raise ValueError(f"Speculative read of range '{r.name}' at 0x{addr:x} ({size} bytes) predicted 0x{predicted:x} but read 0x{rdata:x}")
+
+    def _respond_(self, rdata: int) -> None:
+        """
+        Send read data back to QEMU.
+
+        :param rdata: The read data.
+        :type rdata: int
+        :return: None
+        """
+        os.write(self.pipes["out"]["fd"], struct.pack(self.RESPONSE_FMT, 1, rdata))
+
+    def _check_data_(self, r: Range, addr: int, size: int, rdata: int) -> None:
+        """
+        Check read data is an unsigned integer which fits the access.
+
+        :raises ValueError: If the data is not valid for the access.
+        :return: None
+        """
+        if not isinstance(rdata, int) or rdata < 0 or rdata >> (8 * size):
+            raise ValueError(f"Range '{r.name}' returned {rdata!r} for a {size} byte read at 0x{addr:x}")
+
+    def _predict_(self, r: Range, addr: int, size: int) -> int | None:
+        """
+        Predict the data of a read of a speculative range.
+
+        :return: The predicted data, or None if the read cannot be predicted and must block.
+        :rtype: int | None
+        """
+        if r.predict_cb is not None:
+            return r.predict_cb(addr, size)
+
+        try:
+            return int.from_bytes(bytes(r.shadow[addr + i] for i in range(size)), "little")
+        except KeyError:
+            return None
+
+    def _record_(self, r: Range, addr: int, size: int, data: int) -> None:
+        """
+        Record the data of an access in the default model of a speculative range.
+
+        :return: None
+        """
+        if r.speculative and r.predict_cb is None:
+            for i, b in enumerate((data & ((1 << (8 * size)) - 1)).to_bytes(size, "little")):
+                r.shadow[addr + i] = b
 
     def _abort_(self, error: Exception) -> None:
         """
@@ -228,7 +431,8 @@ class X86Agent(avl.Agent):
         :type error: Exception
         :return: None
         """
-        self.error_ = error
+        if self.error_ is None:
+            self.error_ = error
         if self.qemu_proc and self.qemu_proc.poll() is None:
             self.qemu_proc.kill()
 
@@ -264,8 +468,8 @@ class X86Agent(avl.Agent):
 
         with open(self.RANGES_FILE, "w") as f:
             f.write(f"{self.pipes['in']['path']},{self.pipes['out']['path']}\n")
-            for _name, start, size, _read_cb, _write_cb in self.ranges:
-                f.write(f"0x{start:x},0x{size:x}\n")
+            for r in self.ranges:
+                f.write(f"0x{r.start:x},0x{r.size:x}\n")
 
         # Start the qemu process and read its output
         self.qemu_proc = subprocess.Popen(
@@ -276,18 +480,30 @@ class X86Agent(avl.Agent):
                                 universal_newlines=True
                             )
 
+        self.started_.set()
+
         threading.Thread(target=self._qemu_stdout_reader_, args=(self.qemu_proc,), daemon=True).start()
 
         # Wait for QEMU to exit
         while self.qemu_proc.poll() is None:
             await Timer(self.POLL_PERIOD_NS, unit="ns")
 
-        # QEMU has exited - close and remove the pipes
+        # QEMU has exited - serve the stores it sent before exiting, then close and remove the pipes
+        await self.drained_.wait()
         self._close_pipe_()
 
         # A failure on the AVL side killed QEMU - report the cause, not the exit code
         if self.error_ is not None:
             self.fatal(f"QEMU killed after request handling failed: {type(self.error_).__name__}: {self.error_}")
+
+        # QEMU flushes before it exits, so nothing should be outstanding - wait in case it could not
+        await self._wait_idle_()
+
+        if self.error_ is not None:
+            self.fatal(f"{type(self.error_).__name__}: {self.error_}")
+
+        if self.speculative_loads or self.posted_stores:
+            self.info(f"{self.speculative_loads} speculative loads checked, {self.posted_stores} stores posted, peak of {self.peak_outstanding} outstanding")
 
         # Check exit code
         if self.qemu_proc.returncode != 33:

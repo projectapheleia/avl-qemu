@@ -33,8 +33,12 @@ extensions = [
     'sphinx.ext.graphviz',
     'sphinx.ext.inheritance_diagram',
     'sphinx.ext.autosummary',
-    'sphinx.ext.intersphinx'
+    'sphinx.ext.intersphinx',
+    'sphinxcontrib.wavedrom'
 ]
+
+# Render waveforms to images at build time, so the pages do not load scripts from the web
+wavedrom_html_jsinline = False
 
 templates_path = ['_templates']
 exclude_patterns = []

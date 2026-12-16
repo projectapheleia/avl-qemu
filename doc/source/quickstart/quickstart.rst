@@ -120,7 +120,7 @@ Step 4: Run the Example
     make sim
 
 This compiles the bare-metal C test into ``c/kernel.elf``, builds the simulation and runs it. The simulation starts QEMU, \
-which runs the C test against the memory range served by the testbench.
+which runs the C test. Its loads and stores to the hooked memory range are driven onto the bus of a memory in the DUT.
 
 A passing run ends with:
 
@@ -131,7 +131,10 @@ A passing run ends with:
     [QEMU] Read back success: Got 'A'
     [QEMU] Testing 32-bit write / read of 0xCAFEBABE
     [QEMU] Read back success: Got 0xCAFEBABE
+    [QEMU] Testing burst of 8 reads from the speculative range
+    [QEMU] Burst read back success
     [QEMU] Exiting QEMU...
+    8 speculative loads checked, 8 stores posted, peak of 16 outstanding
     example.test passed
 
 To run all examples, with a pass / fail summary and the output of each in its own ``sim.log``:
@@ -148,7 +151,8 @@ To clean up:
     cd examples
     make clean
 
-If using Verilator all examples generate `vcd <https://en.wikipedia.org/wiki/Value_change_dump>`_ files.
+If using Verilator all examples generate `vcd <https://en.wikipedia.org/wiki/Value_change_dump>`_ files. The loads and stores of the C test, \
+and the number outstanding, can be seen on the bus of the DUT in ``examples/x86/dump.vcd``. See :doc:`/integration/integration` for annotated waveforms.
 
 Troubleshooting
 ---------------

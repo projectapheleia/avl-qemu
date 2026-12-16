@@ -19,9 +19,9 @@ SECTIONS
         _bss_end = .;
     }
 
-    /* Move the hook to 64MB - far away from the kernel binary */
-    . = 0x4000000;
-    .avl_mem (NOLOAD) : {
-        *(.avl_mem)
-    }
+    /*
+     * The memory hooked by AVL is at 64MB - far away from the kernel binary.
+     * It is only a symbol, not part of the image, so nothing is loaded there at boot.
+     */
+    avl_buffer = 0x4000000;
 }

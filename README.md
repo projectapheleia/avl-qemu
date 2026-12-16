@@ -23,6 +23,7 @@ AVL-QEMU supports CocoTB2.0 https://docs.cocotb.org/en/development/upgrade-2.0.h
 
 - Custom address map device integration to QEMU with dedicated, time-consuming read and write callbacks
 - File system PIPE interface between QEMU and AVL / CocoTB
+- Speculative ranges, checked in the background, for multiple outstanding loads and stores from a single CPU
 
 ---
 

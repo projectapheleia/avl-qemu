@@ -21,6 +21,122 @@ AVL-QEMU is simple to integrate by:
     :language: python
 
 
+Speculative Ranges
+------------------
+
+By default an access blocks. QEMU waits for the read callback to return the data of a load, and the next access is not \
+served until the write callback of a store has returned. A CPU cannot continue past a load without the data, \
+so only one access is ever outstanding.
+
+To stress a bus with multiple outstanding loads and stores, a range can be marked speculative:
+
+.. code-block:: python
+
+    self.qemu.add_range("ram", 0x4000800, 0x800, self.read_cb, self.write_cb, speculative=True)
+
+A load from a speculative range is answered at once with predicted data, so QEMU runs ahead and issues further accesses. \
+The read callback is called in the background and its data is checked against the prediction. \
+A mismatch fails the test, because QEMU has already continued on the predicted data.
+
+A store to a speculative range is posted. The write callback is called in the background, and QEMU continues without waiting for it.
+
+The behaviour is:
+
+- The prediction is the last data written to, or read from, each address.
+
+- An address which has not been accessed yet cannot be predicted. Its first load blocks.
+
+- Accesses to the same addresses stay in order. A load is not issued until an outstanding store to the same addresses \
+  has completed, and a store waits in the same way for outstanding loads and stores.
+
+- At most ``MAX_OUTSTANDING`` (16) accesses are outstanding. Further accesses wait for one to complete. \
+  The limit can be changed with the ``max_outstanding`` factory variable of the agent.
+
+- QEMU cannot exit until every outstanding access has completed. The device asks the agent to flush when QEMU exits, \
+  and waits for the answer.
+
+- The agent reports how many loads were checked, how many stores were posted and the peak number outstanding.
+
+To use your own model of the range, supply ``predict_cb``. It is given the address and size of the load, must not consume time, \
+and returns the predicted data or ``None`` to make the load block.
+
+.. warning::
+
+    Only mark a range speculative if its contents are predictable. Memory-like ranges are. Registers which change \
+    on their own, such as status bits, counters or read-to-clear fields, are not, and must stay blocking.
+
+Example Waveforms
+-----------------
+
+The DUT of the example is a memory with separate store and load channels. Every request carries an ID and is answered \
+four cycles later, so the loads and stores of the software running on QEMU can be seen in the waveforms of the simulation, \
+along with the number outstanding on each channel. The callbacks of the example return when the response arrives.
+
+When the example is run with Verilator the signals are written to ``examples/x86/dump.vcd``. \
+The waveforms below are taken from that file. The testbench drives requests on the falling edge of the clock.
+
+**Blocking range**
+
+The C test stores ``0x41`` and loads it back. The load is not issued until the store has its response, \
+and QEMU waits for the data of the load before the software continues. There is never more than one access outstanding.
+
+.. wavedrom::
+
+    { "signal": [
+        {"name": "clk", "wave": "p..........", "period": 2},
+        {"name": "wr_req_valid", "wave": "01.0.................1"},
+        {"name": "wr_req_id", "wave": "x4.x.................4", "data": ["0", "1"]},
+        {"name": "wr_req_addr[11:0]", "wave": "x4.x.................4", "data": ["000", "004"]},
+        {"name": "wr_req_data", "wave": "x4.x.................4", "data": ["41", "cafebabe"]},
+        {"name": "wr_rsp_valid", "wave": "0.......1.0..........."},
+        {"name": "wr_rsp_id", "wave": "x.......4.x...........", "data": ["0"]},
+        {},
+        {"name": "rd_req_valid", "wave": "0..........1.0........"},
+        {"name": "rd_req_id", "wave": "x..........5.x........", "data": ["0"]},
+        {"name": "rd_req_addr[11:0]", "wave": "x..........5.x........", "data": ["000"]},
+        {"name": "rd_rsp_valid", "wave": "0.................1.0."},
+        {"name": "rd_rsp_id", "wave": "x.................5.x.", "data": ["0"]},
+        {"name": "rd_rsp_data", "wave": "x.................5.x.", "data": ["41"]},
+        {},
+        {"name": "wr_outstanding", "wave": "=.=.......=...........", "data": ["0", "1", "0"]},
+        {"name": "rd_outstanding", "wave": "=...........=.......=.", "data": ["0", "1", "0"]}
+      ],
+      "config": {"hscale": 2}
+    }
+
+**Speculative range**
+
+The C test stores eight words and loads them back. QEMU does not wait for any of them: the stores are posted and each load \
+is answered at once with the predicted data, so the software has finished the test before the first response arrives.
+
+The stores are driven back to back, with four outstanding at the peak. Each load is issued once the store to its address \
+has its response, so loads and stores are outstanding together. The loads are checked against the predictions as their \
+responses arrive. QEMU exits after the last response.
+
+.. wavedrom::
+
+    { "signal": [
+        {"name": "clk", "wave": "p.................", "period": 2},
+        {"name": "wr_req_valid", "wave": "01...............0.................."},
+        {"name": "wr_req_id", "wave": "x4.4.4.4.4.4.4.4.x..................", "data": ["2", "3", "4", "5", "6", "7", "8", "9"]},
+        {"name": "wr_req_addr[11:0]", "wave": "x4.4.4.4.4.4.4.4.x..................", "data": ["800", "804", "808", "80c", "810", "814", "818", "81c"]},
+        {"name": "wr_req_data", "wave": "x4.4.4.4.4.4.4.4.x..................", "data": ["1000", "1001", "1002", "1003", "1004", "1005", "1006", "1007"]},
+        {"name": "wr_rsp_valid", "wave": "0.......1...............0..........."},
+        {"name": "wr_rsp_id", "wave": "x.......4.4.4.4.4.4.4.4.x...........", "data": ["2", "3", "4", "5", "6", "7", "8", "9"]},
+        {},
+        {"name": "rd_req_valid", "wave": "0..........1...............0........"},
+        {"name": "rd_req_id", "wave": "x..........5.5.5.5.5.5.5.5.x........", "data": ["2", "3", "4", "5", "6", "7", "8", "9"]},
+        {"name": "rd_req_addr[11:0]", "wave": "x..........5.5.5.5.5.5.5.5.x........", "data": ["800", "804", "808", "80c", "810", "814", "818", "81c"]},
+        {"name": "rd_rsp_valid", "wave": "0.................1...............0."},
+        {"name": "rd_rsp_id", "wave": "x.................5.5.5.5.5.5.5.5.x.", "data": ["2", "3", "4", "5", "6", "7", "8", "9"]},
+        {"name": "rd_rsp_data", "wave": "x.................5.5.5.5.5.5.5.5.x.", "data": ["1000", "1001", "1002", "1003", "1004", "1005", "1006", "1007"]},
+        {},
+        {"name": "wr_outstanding", "wave": "=.=.=.=.=.........=.=.=.=...........", "data": ["0", "1", "2", "3", "4", "3", "2", "1", "0"]},
+        {"name": "rd_outstanding", "wave": "=...........=.=.=.=.........=.=.=.=.", "data": ["0", "1", "2", "3", "4", "3", "2", "1", "0"]}
+      ],
+      "config": {"hscale": 1}
+    }
+
 Developing C-Tests
 ------------------
 
@@ -31,7 +147,7 @@ The example provides:
 
 - boot.s (simple boot script)
 
-- linker.ld (linker with defined memory range for AVL integration)
+- linker.ld (linker script placing the memory range hooked by AVL)
 
 - main.c (the test case)
 
