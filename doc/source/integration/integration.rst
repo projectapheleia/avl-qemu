@@ -39,7 +39,7 @@ The agents are:
       - ``virt``, with a Cortex-A57, without firmware
       - Semihosting call ``SYS_EXIT``. Exiting with the code ``0`` passes.
 
-All agents share the behaviour of :doc:`QemuAgent </modules/avl_qemu._agent>`. The examples use one environment for every guest, and pass it the agent:
+All agents share the behaviour of :doc:`QemuAgent </modules/avl_qemu._agent>`. The examples use one environment for every guest, and add the agent to it as a CPU:
 
 .. literalinclude:: ../../../examples/riscv/cocotb/example.py
     :language: python
@@ -47,6 +47,26 @@ All agents share the behaviour of :doc:`QemuAgent </modules/avl_qemu._agent>`. T
 .. literalinclude:: ../../../examples/common/cocotb/example_env.py
     :language: python
 
+
+Multiple CPUs
+-------------
+
+Several agents can run in one simulation, each with its own QEMU. The agents can be of different architectures. \
+The pipes and the ranges file of an agent are named after it, so the agents do not need any configuration to keep them apart.
+
+Each agent has its own software, set with the ``qemu_kernel_bin`` factory variable of the agent, and its own memory ranges. \
+The callbacks decide what the ranges of each agent reach, so the agents can share one DUT.
+
+The ``examples/system`` example has an x86, a RISC-V and an Arm CPU. Each runs the example test, and sees its own 4KB section \
+of the memory of the DUT. The section a store or load belongs to can be seen in bits ``[13:12]`` of its address in the waveforms.
+
+.. literalinclude:: ../../../examples/system/cocotb/example.py
+    :language: python
+
+.. note::
+
+    The CPUs are not synchronised with each other, only with the simulation. Each QEMU runs at its own speed between \
+    its accesses, so the order in which the accesses of different CPUs reach the DUT can change from run to run.
 
 Speculative Ranges
 ------------------
@@ -90,7 +110,8 @@ and returns the predicted data or ``None`` to make the load block.
 .. warning::
 
     Only mark a range speculative if its contents are predictable. Memory-like ranges are. Registers which change \
-    on their own, such as status bits, counters or read-to-clear fields, are not, and must stay blocking.
+    on their own, such as status bits, counters or read-to-clear fields, are not, and must stay blocking. \
+    Nor is memory which another CPU writes: each agent predicts from its own accesses only.
 
 Example Waveforms
 -----------------

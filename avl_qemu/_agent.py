@@ -34,6 +34,9 @@ class QemuAgent(avl.Agent):
     # Memory of the machine
     MEMORY = "128M"
 
+    # The pipes and the ranges file are named after the agent, so several agents can run in one simulation.
+    # The full name of the agent is added to each of the names below.
+
     # Incoming request parameters
     REQUEST_PIPE = "./AVL_QEMU_IN"
     REQUEST_FMT = '<QIIQI'
@@ -71,12 +74,17 @@ class QemuAgent(avl.Agent):
         """
         super().__init__(name, parent)
 
-        # Create pipe for communication
+        # Create pipe for communication. The default paths are unique to this agent.
+        full_name = self.get_full_name()
         self.pipes = {"in":
-                        {"path": avl.Factory.get_variable(f"{self.get_full_name()}.request_pipe", self.REQUEST_PIPE), "fd": None},
+                        {"path": avl.Factory.get_variable(f"{full_name}.request_pipe", f"{self.REQUEST_PIPE}.{full_name}"), "fd": None},
                       "out":
-                        {"path": avl.Factory.get_variable(f"{self.get_full_name()}.response_pipe", self.RESPONSE_PIPE), "fd": None}
+                        {"path": avl.Factory.get_variable(f"{full_name}.response_pipe", f"{self.RESPONSE_PIPE}.{full_name}"), "fd": None}
                       }
+
+        # File which gives the pipes and the memory ranges to the QEMU device
+        root, ext = os.path.splitext(self.RANGES_FILE)
+        self.ranges_file = avl.Factory.get_variable(f"{full_name}.ranges_file", f"{root}.{full_name}{ext}")
         self._open_pipe_()
 
         # Handle to the QEMU process
@@ -118,7 +126,7 @@ class QemuAgent(avl.Agent):
                         "-m", self.MEMORY,
                         "-display", "none",
                         "-serial", "mon:stdio",
-                        "-device", f"avl-hook,file={self.RANGES_FILE}",
+                        "-device", f"avl-hook,file={self.ranges_file}",
         ]
 
         # Monitor / Handle memory access from qemu in a separate thread
@@ -484,10 +492,10 @@ class QemuAgent(avl.Agent):
         assert len(self.ranges) > 0, "At least one memory range must be added to the agent configuration using add_range() before running the agent."
         assert len(self.ranges) <= self.MAX_RANGES, f"A maximum of {self.MAX_RANGES} memory ranges can be added to the agent configuration, as limited by the QEMU device."
 
-        if os.path.exists(self.RANGES_FILE):
-            os.remove(self.RANGES_FILE)
+        if os.path.exists(self.ranges_file):
+            os.remove(self.ranges_file)
 
-        with open(self.RANGES_FILE, "w") as f:
+        with open(self.ranges_file, "w") as f:
             f.write(f"{self.pipes['in']['path']},{self.pipes['out']['path']}\n")
             for r in self.ranges:
                 f.write(f"0x{r.start:x},0x{r.size:x}\n")

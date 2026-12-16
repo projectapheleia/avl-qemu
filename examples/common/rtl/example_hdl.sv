@@ -10,7 +10,7 @@
 module example_hdl #(
     parameter int LATENCY = 4,   // Cycles from request to response (>= 2)
     parameter int ID_W    = 5,   // Width of the request ID
-    parameter int ADDR_W  = 12   // Address bits decoded by the memory (4KB)
+    parameter int ADDR_W  = 14   // Address bits decoded by the memory (16KB: a 4KB section for each of four CPUs)
 ) (
     input  logic            clk,
     input  logic            rst_n,

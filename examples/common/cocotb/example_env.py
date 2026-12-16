@@ -16,18 +16,17 @@ class example_env(avl.Env):
     # Number of request IDs on each channel of the DUT
     NUM_IDS = 32
 
-    def __init__(self, name : str, parent : avl.Component | None, agent : type[avl_qemu.QemuAgent], base : int = 0x4000000) -> None:
+    # Size of the section of the memory of the DUT given to each CPU
+    SECTION = 0x1000
+
+    def __init__(self, name : str, parent : avl.Component | None) -> None:
         """
-        Initialize the example environment with a QEMU agent whose loads and stores are driven onto the bus of the DUT.
+        Initialize the example environment. The loads and stores of each CPU added with add_cpu() are driven onto the bus of the DUT.
 
         :param name: The name of the environment.
         :type name: str
         :param parent: The parent component in the AVL hierarchy.
         :type parent: avl.Component
-        :param agent: The agent of the architecture of the software, such as avl_qemu.X86Agent.
-        :type agent: type[avl_qemu.QemuAgent]
-        :param base: The address of the 4KB of memory hooked by AVL, which must be unused by the machine. It matches avl_buffer in linker.ld.
-        :type base: int
         :return: None
         """
         super().__init__(name, parent)
@@ -42,14 +41,48 @@ class example_env(avl.Env):
         # Data of each load response, by ID
         self.rdata = {}
 
-        # Qemu agent configuration
-        self.qemu = agent("agent", self)
+        # The QEMU agents, by name
+        self.cpus = {}
+
+    def add_cpu(self, name : str, agent : type[avl_qemu.QemuAgent], base : int = 0x4000000, section : int = 0, kernel : str | None = None) -> avl_qemu.QemuAgent:
+        """
+        Add a CPU: a QEMU agent whose software sees a 4KB section of the memory of the DUT.
+
+        :param name: The name of the agent.
+        :type name: str
+        :param agent: The agent of the architecture of the software, such as avl_qemu.X86Agent.
+        :type agent: type[avl_qemu.QemuAgent]
+        :param base: The address of the memory hooked by AVL, which must be unused by the machine. It matches avl_buffer in linker.ld.
+        :type base: int
+        :param section: The section of the memory of the DUT which the CPU sees at base.
+        :type section: int
+        :param kernel: The software to run. By default ./c/kernel.elf.
+        :type kernel: str | None
+        :return: The agent.
+        :rtype: avl_qemu.QemuAgent
+        """
+        if kernel is not None:
+            avl.Factory.set_variable(f"{self.get_full_name()}.{name}.qemu_kernel_bin", kernel)
+
+        qemu = agent(name, self)
+
+        # The callbacks move the addresses of the CPU into its section of the DUT
+        offset = section * self.SECTION - base
+
+        async def read_cb(addr : int, size : int) -> int:
+            return await self.read(addr + offset, size)
+
+        async def write_cb(addr : int, size : int, data : int) -> None:
+            await self.write(addr + offset, size, data)
 
         # Blocking range - QEMU waits for each read
-        self.qemu.add_range("blocking_region", base, 0x800, self.read_cb, self.write_cb)
+        qemu.add_range("blocking_region", base, 0x800, read_cb, write_cb)
 
         # Speculative range - QEMU runs ahead on predicted data, giving multiple outstanding loads and stores
-        self.qemu.add_range("speculative_region", base + 0x800, 0x800, self.read_cb, self.write_cb, speculative=True)
+        qemu.add_range("speculative_region", base + 0x800, 0x800, read_cb, write_cb, speculative=True)
+
+        self.cpus[name] = qemu
+        return qemu
 
     async def reset(self) -> None:
         """
@@ -121,30 +154,33 @@ class example_env(avl.Env):
                 self.ids[ch].append(id_)
                 self.pending[ch].pop(id_).set()
 
-    def _request_(self, ch : str, **fields : int) -> tuple[int, Event, Event]:
+    async def _request_(self, ch : str, **fields : int) -> tuple[int, Event]:
         """
-        Queue a request on a channel.
+        Queue a request on a channel, once an ID is free.
 
         :param ch: The channel, "wr" or "rd".
         :type ch: str
         :param fields: The request fields, other than the ID.
         :type fields: int
-        :return: The ID of the request, and Events set when it is driven and when its response arrives.
-        :rtype: tuple[int, Event, Event]
+        :return: The ID of the request, and an Event set when its response arrives.
+        :rtype: tuple[int, Event]
         """
+        while not self.ids[ch]:
+            await FallingEdge(self.hdl.clk)
+
         id_ = self.ids[ch].pop(0)
         accepted, done = Event(), Event()
         self.pending[ch][id_] = done
         self.queue[ch].append(({"id": id_, **fields}, accepted))
-        return id_, accepted, done
+        return id_, done
 
-    async def read_cb(self, addr : int, size: int) -> int:
+    async def read(self, addr : int, size: int) -> int:
         """
-        Callback function for read operations from QEMU. Loads the data from the DUT and returns when the response arrives.
+        Load data from the DUT. Returns when the response arrives.
 
-        :param addr: The address being read.
+        :param addr: The address in the memory of the DUT.
         :type addr: int
-        :param size: The size of the read operation in bytes.
+        :param size: The size of the load in bytes.
         :type size: int
         :return: The data read from the DUT.
         :rtype: int
@@ -152,17 +188,17 @@ class example_env(avl.Env):
         offset = addr & 0x3
         assert offset + size <= 4, f"Read of {size} bytes at 0x{addr:x} crosses a word of the bus"
 
-        id_, _accepted, done = self._request_("rd", addr=addr & ~0x3)
+        id_, done = await self._request_("rd", addr=addr & ~0x3)
         await done.wait()
         return (self.rdata.pop(id_) >> (8 * offset)) & ((1 << (8 * size)) - 1)
 
-    async def write_cb(self, addr : int, size: int, data: int) -> None:
+    async def write(self, addr : int, size: int, data: int) -> None:
         """
-        Callback function for write operations from QEMU. Stores the data to the DUT and returns when the response arrives.
+        Store data to the DUT. Returns when the response arrives.
 
-        :param addr: The address being written to.
+        :param addr: The address in the memory of the DUT.
         :type addr: int
-        :param size: The size of the write operation in bytes.
+        :param size: The size of the store in bytes.
         :type size: int
         :param data: The data being written.
         :type data: int
@@ -173,5 +209,5 @@ class example_env(avl.Env):
 
         strb = ((1 << size) - 1) << offset
         wdata = (data << (8 * offset)) & 0xFFFFFFFF
-        _id, _accepted, done = self._request_("wr", addr=addr & ~0x3, data=wdata, strb=strb)
+        _id, done = await self._request_("wr", addr=addr & ~0x3, data=wdata, strb=strb)
         await done.wait()

@@ -155,6 +155,9 @@ A passing run ends with:
     8 speculative loads checked, 8 stores posted, peak of 16 outstanding
     example.test passed
 
+The ``examples/system`` example runs an x86, a RISC-V and an Arm CPU in one simulation, sharing the memory of the DUT. \
+It needs QEMU built for all three guests.
+
 To run all examples, with a pass / fail summary and the output of each in its own ``sim.log``:
 
 .. code-block:: bash

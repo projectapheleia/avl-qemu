@@ -5,6 +5,8 @@
 ### Added
 - RISC-V support: `RiscvAgent`, for the 64-bit virt machine, and a RISC-V example
 - Arm support: `ArmAgent`, for the 64-bit (AArch64) virt machine, and an Arm example
+- Multiple agents in one simulation: the pipes and ranges file are named after the agent. `examples/system` runs an x86, a RISC-V and an Arm CPU sharing one DUT
+- `ranges_file` factory variable of the agent
 - `QemuAgent`, the base class common to every architecture
 - `install-qemu-avl-device --arch` selects the guest architectures QEMU is built for
 - Speculative ranges: loads answered from a prediction and checked in the background, and stores posted, giving multiple outstanding accesses

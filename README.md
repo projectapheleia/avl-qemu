@@ -22,6 +22,7 @@ AVL-QEMU supports CocoTB2.0 https://docs.cocotb.org/en/development/upgrade-2.0.h
 ## Component Features
 
 - x86, RISC-V and Arm guests
+- Multiple CPUs, of different architectures, in one simulation
 - Custom address map device integration to QEMU with dedicated, time-consuming read and write callbacks
 - File system PIPE interface between QEMU and AVL / CocoTB
 - Speculative ranges, checked in the background, for multiple outstanding loads and stores from a single CPU
@@ -73,7 +74,7 @@ Set `QEMU_HOME` in every terminal that runs a simulation. To rebuild into an exi
 
 ### 4. Run an example
 
-The same test runs on each architecture, from `examples/x86`, `examples/riscv` and `examples/arm`.
+The same test runs on each architecture, from `examples/x86`, `examples/riscv` and `examples/arm`. `examples/system` runs all three CPUs in one simulation, sharing the memory of the DUT.
 
 ```sh
 cd examples/riscv
