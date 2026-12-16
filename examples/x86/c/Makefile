@@ -1,13 +1,18 @@
 # --- Configuration ---
-CC      = gcc
-LD      = ld
-QEMU    = /home/abond/projects/qemu/build/qemu-system-x86_64
+# clang and lld build the 32-bit x86 ELF on any host, so the flow is the same on Linux and macOS
+CC      = clang
+LD      = ld.lld
+QEMU    = $(QEMU_HOME)/bin/qemu-system-x86_64
 KERNEL  = kernel.elf
 
-# C Flags: 32-bit, freestanding, no standard libs
-CFLAGS  = -m32 -ffreestanding -O2 -Wall -fno-stack-protector -nostdlib
-# Linker Flags: 32-bit ELF, use custom script, suppress RWX warnings
-LDFLAGS = -m elf_i386 -T linker.ld --no-warn-rwx-segments
+# Target: bare-metal 32-bit x86 ELF
+TARGET  = --target=i686-unknown-none-elf
+# C Flags: freestanding, no standard libs
+CFLAGS  = $(TARGET) -ffreestanding -O2 -Wall -fno-stack-protector
+# Assembler Flags
+ASFLAGS = $(TARGET)
+# Linker Flags: 32-bit ELF, use custom script
+LDFLAGS = -m elf_i386 -T linker.ld
 
 # --- Files ---
 OBJS    = boot.o main.o
@@ -23,10 +28,10 @@ $(KERNEL): $(OBJS)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 %.o: %.s
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(ASFLAGS) -c $< -o $@
 
 # Run Target
-# 1. The '-' ignores the exit code from the shutdown device
+# 1. The '|| true' ignores the exit code from the shutdown device
 # 2. -display none + -serial stdio keeps it strictly in your current shell
 run: $(KERNEL)
 	$(QEMU) -kernel $(KERNEL) \

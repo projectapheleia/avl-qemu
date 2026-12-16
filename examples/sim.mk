@@ -1,4 +1,4 @@
-#Copyright 2024 Apheleia
+#Copyright 2025 Apheleia
 #
 #Description:
 # Apheleia Verification Library (AVL) Example
@@ -6,13 +6,14 @@
 # Makefile
 
 # HDL source files
-VERILOG_SOURCES      += $(shell avl-axi-stream-get-verilog) $(PWD)/rtl/example_hdl.sv
+VERILOG_SOURCES      += $(CURDIR)/rtl/example_hdl.sv
 VERILOG_INCLUDE_DIRS +=
 COMPILE_ARGS         +=
 
 # TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
 TOPLEVEL             := example_hdl
-PYTHONPATH           := $(PWD)/cocotb
+PYTHONPATH           := $(CURDIR)/cocotb
+export PYTHONPATH
 
 # COCOTB_TEST_MODULES is the basename of the Python test file(s)
 COCOTB_TEST_MODULES  ?= example
@@ -37,7 +38,8 @@ include $(shell cocotb-config --makefiles)/Makefile.sim
 pre_sim:
 	$(MAKE) -C c
 
-sim: pre_sim
+# The kernel must exist before the simulation starts QEMU
+$(COCOTB_RESULTS_FILE): | pre_sim
 
 clean::
 	$(MAKE) -C c clean

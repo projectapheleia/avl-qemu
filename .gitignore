@@ -42,4 +42,4 @@ results.xml
 *.elf
 avl_map.txt
 AVL_QEMU_IN
-AVM_QEMU_OUT
+AVL_QEMU_OUT

@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Apheleia Verification Library - QEMU verification component"
 authors = [{name = "avl", email = "avl@projectapheleia.net"}]
 maintainers = [{name = "avl", email = "avl@projectapheleia.net"}]
-keyword = ["hdl", "verification", "AVL", "UVM", "QEMU"]
+keywords = ["hdl", "verification", "AVL", "UVM", "QEMU"]
 license = {file = "LICENSE"}
 readme = "README.md"
 requires-python = ">=3.10"
@@ -36,9 +36,7 @@ packages = [{ include = "avl_qemu" }]
 [tool.ruff]
 target-version = "py310"
 
-src = ["avl_qemu", "examples", "bin"]
-
-select = ["E", "F", "B", "I", "UP", "C90"]
+src = ["avl_qemu", "examples"]
 
 exclude = ["doc", "build", "dist", "venv"]
 
@@ -46,7 +44,10 @@ line-length = 200
 
 fix = false
 
-[tool.ruff.mccabe]
+[tool.ruff.lint]
+select = ["E", "F", "B", "I", "UP", "C90"]
+
+[tool.ruff.lint.mccabe]
 max-complexity = 30
 
 [project.scripts]

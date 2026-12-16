@@ -1,7 +1,7 @@
 Integration
 ===========
 
-.. image:: /images/QEMU_Hierachy.png
+.. image:: /images/QEMU_Hierarchy.png
    :align: center
 
 

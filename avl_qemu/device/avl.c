@@ -1,8 +1,16 @@
+/*
+ * Copyright 2025 Apheleia
+ *
+ * Description:
+ * Apheleia Verification Library QEMU memory hook device
+ */
+
 #include "qemu/osdep.h"
 #include "hw/pci/pci.h"
 #include "hw/pci/pci_device.h"
 #include "hw/qdev-properties.h"
 #include "qapi/error.h"
+#include "qemu/error-report.h"
 #include "exec/address-spaces.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -12,7 +20,8 @@
 
 OBJECT_DECLARE_SIMPLE_TYPE(AvlDevice, AVL_DEVICE)
 
-/* * 28-byte packet matching Python: struct.unpack('<QIIQI', data)
+/*
+ * 28-byte packet matching Python: struct.unpack('<QIIQI', data)
  * addr (8), size (4), type (4), data (8), region_id (4)
  */
 typedef struct {
@@ -44,6 +53,39 @@ struct AvlDevice {
     int num_regions;
 };
 
+/*
+ * Transfer exactly len bytes, retrying on EINTR and short transfers.
+ * Returns false on error or end of file.
+ */
+static bool avl_xfer(int fd, void *buf, size_t len, bool is_write) {
+    uint8_t *p = buf;
+
+    while (len > 0) {
+        errno = 0;
+        ssize_t n = is_write ? write(fd, p, len) : read(fd, p, len);
+
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            return false;
+        }
+        p += n;
+        len -= n;
+    }
+    return true;
+}
+
+/*
+ * The link to AVL is broken: the guest cannot continue on invented data,
+ * so report and exit. AVL treats the exit code as a failure.
+ */
+static void avl_link_fail(const char *what, hwaddr addr) {
+    error_report("avl-hook: %s failed at 0x%" HWADDR_PRIx ": %s",
+                 what, addr, errno ? strerror(errno) : "pipe closed");
+    exit(1);
+}
+
 static uint64_t avl_read(void *opaque, hwaddr addr, unsigned size) {
     AvlRegion *region = (AvlRegion *)opaque;
     AvlDevice *s = region->parent;
@@ -57,19 +99,20 @@ static uint64_t avl_read(void *opaque, hwaddr addr, unsigned size) {
     };
     ResponsePacket res = {0};
 
-    if (s->out_fd < 0 || s->in_fd < 0) return 0xFEEDFACE;
-
-    /* Write request and check result to satisfy -Werror */
-    if (write(s->out_fd, &req, sizeof(req)) != sizeof(req)) {
-        return 0xDEADBEEF;
+    if (!avl_xfer(s->out_fd, &req, sizeof(req), true)) {
+        avl_link_fail("read request", req.addr);
     }
 
     /* Synchronous block: Wait for Python to send 12-byte response */
-    if (read(s->in_fd, &res, sizeof(res)) == sizeof(res) && res.success) {
-        return res.data;
+    if (!avl_xfer(s->in_fd, &res, sizeof(res), false)) {
+        avl_link_fail("read response", req.addr);
+    }
+    if (!res.success) {
+        error_report("avl-hook: read at 0x%" PRIx64 " rejected by AVL", req.addr);
+        exit(1);
     }
 
-    return 0xFEEDFACE;
+    return res.data;
 }
 
 static void avl_write(void *opaque, hwaddr addr, uint64_t val, unsigned size) {
@@ -84,11 +127,8 @@ static void avl_write(void *opaque, hwaddr addr, uint64_t val, unsigned size) {
         .region_id = region->id
     };
 
-    if (s->out_fd >= 0) {
-        /* Check result to satisfy -Werror=unused-result */
-        if (write(s->out_fd, &req, sizeof(req)) != sizeof(req)) {
-            /* Silently continue or log if needed */
-        }
+    if (!avl_xfer(s->out_fd, &req, sizeof(req), true)) {
+        avl_link_fail("write request", req.addr);
     }
 }
 
@@ -105,7 +145,13 @@ static const MemoryRegionOps avl_ops = {
 static void avl_realize(PCIDevice *pdev, Error **errp) {
     AvlDevice *s = AVL_DEVICE(pdev);
     char out_path[256], in_path[256];
-    uint64_t addr, size;
+    uint64_t addr[MAX_REGIONS], size[MAX_REGIONS];
+    uint64_t a, sz;
+    int n = 0;
+
+    s->out_fd = -1;
+    s->in_fd = -1;
+    s->num_regions = 0;
 
     if (!s->file_path) {
         error_setg(errp, "avl-hook: 'file' property required");
@@ -118,12 +164,50 @@ static void avl_realize(PCIDevice *pdev, Error **errp) {
         return;
     }
 
-    /* * Line 1: Header (Pipe Paths)
+    /*
+     * Line 1: Header (Pipe Paths)
      * Format: /tmp/pipe_out,/tmp/pipe_in
      */
     if (fscanf(f, "%255[^,],%255s\n", out_path, in_path) != 2) {
         error_setg(errp, "avl-hook: First line must be OUT_PIPE,IN_PIPE");
         fclose(f);
+        return;
+    }
+
+    /*
+     * Lines 2+: Memory Regions
+     * Format: 0xADDR,0xSIZE
+     * The whole file is validated before anything is opened or mapped.
+     */
+    while (fscanf(f, "0x%" SCNx64 ",0x%" SCNx64 "\n", &a, &sz) == 2) {
+        if (n >= MAX_REGIONS) {
+            error_setg(errp, "avl-hook: %s defines more than %d regions",
+                       s->file_path, MAX_REGIONS);
+            fclose(f);
+            return;
+        }
+        if (sz == 0) {
+            error_setg(errp, "avl-hook: %s line %d: region size is zero",
+                       s->file_path, n + 2);
+            fclose(f);
+            return;
+        }
+        addr[n] = a;
+        size[n] = sz;
+        n++;
+    }
+
+    /* The loop stops at the first line it cannot parse */
+    if (!feof(f)) {
+        error_setg(errp, "avl-hook: %s line %d: expected 0xADDR,0xSIZE",
+                   s->file_path, n + 2);
+        fclose(f);
+        return;
+    }
+    fclose(f);
+
+    if (n == 0) {
+        error_setg(errp, "avl-hook: %s defines no regions", s->file_path);
         return;
     }
 
@@ -133,32 +217,30 @@ static void avl_realize(PCIDevice *pdev, Error **errp) {
 
     if (s->out_fd < 0 || s->in_fd < 0) {
         error_setg(errp, "avl-hook: Failed to open pipes: %s, %s", out_path, in_path);
-        fclose(f);
+        if (s->out_fd >= 0) {
+            close(s->out_fd);
+        }
+        if (s->in_fd >= 0) {
+            close(s->in_fd);
+        }
+        s->out_fd = -1;
+        s->in_fd = -1;
         return;
     }
 
-    /* * Lines 2+: Memory Regions
-     * Format: 0xADDR,0xSIZE
-     */
-    s->num_regions = 0;
-    while (fscanf(f, "0x%" SCNx64 ",0x%" SCNx64 "\n", &addr, &size) == 2) {
-        if (s->num_regions >= MAX_REGIONS) break;
-
-        AvlRegion *r = &s->regions[s->num_regions];
-        r->base_addr = addr;
-        r->id = s->num_regions;
+    for (int i = 0; i < n; i++) {
+        AvlRegion *r = &s->regions[i];
+        r->base_addr = addr[i];
+        r->id = i;
         r->parent = s;
 
         char mr_name[32];
         snprintf(mr_name, sizeof(mr_name), "avl-mem-%d", r->id);
 
-        memory_region_init_io(&r->mr, OBJECT(s), &avl_ops, r, mr_name, size);
-        memory_region_add_subregion_overlap(get_system_memory(), addr, &r->mr, 10);
-
-        s->num_regions++;
+        memory_region_init_io(&r->mr, OBJECT(s), &avl_ops, r, mr_name, size[i]);
+        memory_region_add_subregion_overlap(get_system_memory(), addr[i], &r->mr, 10);
     }
-
-    fclose(f);
+    s->num_regions = n;
 }
 
 static Property avl_properties[] = {

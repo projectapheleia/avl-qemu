@@ -1,70 +1,51 @@
 Quickstart Guide
 ================
 
-This guide will help you get started with the AVL-QEMU  library. It will show you how to install the library, compile and run the examples, \
-and how to use the library in your own projects.
+This guide takes you from a clean machine to a passing example. It covers the tools to install, the AVL-QEMU library, \
+the custom QEMU build and the examples.
 
-Before you start this guide, you should have a basic understanding of `AVL <https://avl-core.readthedocs.io/en/latest/>`_ and \
-`QEMU <https://www.qemu.org/>`_.
+Before you start, you should have a basic understanding of `AVL <https://avl-core.readthedocs.io/en/latest/>`_, \
+`cocotb <https://docs.cocotb.org/en/stable/>`_ and `QEMU <https://www.qemu.org/>`_.
 
-In order to run the examples you will need to have installed:
+AVL-QEMU supports `CocoTB2.0 <https://docs.cocotb.org/en/development/upgrade-2.0.html>`_.
 
-- `Python <https://www.python.org/downloads/>`_
+Supported Platforms
+-------------------
 
-- A HDL simulator
-    - If you haven't licensed a commercial HDL simulator `Verilator <https://www.veripool.org/wiki/verilator>`_ is available as an open-source alternative.
+- Linux (x86_64)
 
-It's also recommended that you have a basic understanding of the `cocotb <https://docs.cocotb.org/en/stable/>`_ framework.
+- macOS (Apple Silicon)
 
-CocoTB 2.0
-----------
-AVL-QEMU supports `CocoTB2.0 <https://docs.cocotb.org/en/development/upgrade-2.0.html>`_. This was introduced in v0.2.0.
+Step 1: Install the Tools
+-------------------------
 
-Installing From pip
----------------------
+You need Python 3.10 or later, an HDL simulator, the tools to build QEMU from source, and `clang <https://clang.llvm.org/>`_ with `lld <https://lld.llvm.org/>`_ for the example C test.
 
-.. code-block:: bash
+The commands below use `Verilator <https://www.veripool.org/verilator/>`_ as the simulator. Any simulator supported by cocotb can be used instead.
 
-    # Standard build
-    pip install avl-qemu
-
-    # Development build
-    pip install avl-qemu[dev]
-
-This will install the latest version of the library and all required dependencies.
-If you want to install a specific version, you can specify the version number:
+**Linux (Debian / Ubuntu)**
 
 .. code-block:: bash
 
-    pip install avl-qemu==0.1.0
+    sudo apt install build-essential git python3 python3-venv python3-dev \
+        ninja-build pkg-config libglib2.0-dev libpixman-1-dev flex bison \
+        clang lld verilator graphviz
 
-Installing From Source
-----------------------
-
-AVL-QEMU is available via `GitHub <https://github.com/projectapheleia/avl-qemu.git>`_.
-
-All required libraries including cocotb are included in the pyproject.toml file.
+**macOS** (using `Homebrew <https://brew.sh/>`_)
 
 .. code-block:: bash
 
-    git clone https://github.com/projectapheleia/avl-qemu.git
-    cd avl-qemu
+    xcode-select --install
+    brew install python ninja pkgconf glib pixman \
+        lld verilator graphviz
 
-    # Standard build
-    pip install .
+`Graphviz <https://graphviz.org/download/>`_ is only needed to build the documentation.
 
-    # Development build
-    pip install .[dev]
+Step 2: Install AVL-QEMU
+------------------------
 
-Or if you plan on editing the source code, you can install in editable mode:
-
-.. code-block:: bash
-
-    git clone https://github.com/projectapheleia/avl-qemu.git
-    cd avl-qemu
-    pip install --editable .[dev]
-
-A script is provided to setup a python virtual environment and install all dependencies for development.
+A script is provided to create a Python virtual environment, install AVL-QEMU in editable mode with all dependencies \
+and select Verilator as the default simulator. Source it from the top of the repository:
 
 .. code-block:: bash
 
@@ -72,30 +53,120 @@ A script is provided to setup a python virtual environment and install all depen
     cd avl-qemu
     source avl-qemu.sh
 
-This assumes you have a simulator and `Graphviz <https://graphviz.gitlab.io/download/>`_ installed, to ensure all examples and documentation can be built out of the box.
+Source the script again in every new terminal.
 
-.. note::
-
-    AVL-QEMU currently only support LINUX. MacOS is not supported.
-
-Configuring and Building Custom QEMU
-------------------------------------
-
-AVL-QEMU relies on a custom device install of QEMU. This can only be done when you `build QEMU from source <https://www.qemu.org/download/>`_.
-
-A script is provided to download, configure and build QEMU for the user from source. See :doc:`install-qemu-avl-device </modules/avl_qemu.tools.install_qemu_avl_device>` for more information.
+If you only want the library, and not the examples, it can be installed directly:
 
 .. code-block:: bash
 
-    usage: install-qemu-avl-device [-h] --path PATH [--clean] [--nproc NPROC]
+    # From PyPI
+    pip install avl-qemu
 
-    Git Clone and configure qemu with the custom avl device
+    # From source
+    pip install .
+
+    # From source, editable, with the development tools
+    pip install --editable .[dev]
+
+Step 3: Build QEMU With the AVL Device
+--------------------------------------
+
+AVL-QEMU relies on a custom QEMU device, ``avl-hook``, which can only be added when QEMU is built from source.
+
+The ``install-qemu-avl-device`` command, installed in step 2, clones QEMU, adds the device and builds it. \
+The build takes several minutes.
+
+.. code-block:: bash
+
+    install-qemu-avl-device --path ~/qemu-avl
+
+When it finishes it prints the ``QEMU_HOME`` to use. Set it in every terminal that runs a simulation:
+
+.. code-block:: bash
+
+    export QEMU_HOME=~/qemu-avl/build/qemu-bundle/usr/local
+
+To check the build:
+
+.. code-block:: bash
+
+    $QEMU_HOME/bin/qemu-system-x86_64 -device help | grep avl-hook
+
+The options of the command are:
+
+.. code-block:: text
+
+    usage: install-qemu-avl-device [-h] --path PATH [--clean] [--nproc NPROC]
 
     options:
       -h, --help     show this help message and exit
       --path PATH    Install Path
       --clean        Clean existing installation
-      --nproc NPROC  Number of processors to use when building QEMU (default: 16)
+      --nproc NPROC  Number of processors to use when building QEMU (default: all)
+
+.. warning::
+
+    ``--clean`` deletes the directory given by ``--path`` before cloning. It is required to rebuild into an existing path, \
+    for example after a failed build or after a change to the device.
+
+See :doc:`install-qemu-avl-device </modules/avl_qemu.tools.install_qemu_avl_device>` for more information.
+
+Step 4: Run the Example
+-----------------------
+
+.. code-block:: bash
+
+    cd examples/x86
+    make sim
+
+This compiles the bare-metal C test into ``c/kernel.elf``, builds the simulation and runs it. The simulation starts QEMU, \
+which runs the C test against the memory range served by the testbench.
+
+A passing run ends with:
+
+.. code-block:: text
+
+    [QEMU] Hello from Bare Metal!
+    [QEMU] Testing 32-bit write / read of 0x41
+    [QEMU] Read back success: Got 'A'
+    [QEMU] Testing 32-bit write / read of 0xCAFEBABE
+    [QEMU] Read back success: Got 0xCAFEBABE
+    [QEMU] Exiting QEMU...
+    example.test passed
+
+To run all examples, with a pass / fail summary and the output of each in its own ``sim.log``:
+
+.. code-block:: bash
+
+    cd examples
+    make sim
+
+To clean up:
+
+.. code-block:: bash
+
+    cd examples
+    make clean
+
+If using Verilator all examples generate `vcd <https://en.wikipedia.org/wiki/Value_change_dump>`_ files.
+
+Troubleshooting
+---------------
+
+``ERROR: Cannot find Ninja``
+    A QEMU build tool is missing. Install the tools in step 1, then run ``install-qemu-avl-device`` again with ``--clean``.
+
+``FileNotFoundError: ... bin/qemu-system-x86_64``
+    ``QEMU_HOME`` is not set, or does not point at the build from step 3.
+
+``No module named 'avl_qemu'`` or ``cocotb-config: command not found``
+    The virtual environment is not active. Source ``avl-qemu.sh`` from the top of the repository.
+
+``clang: command not found`` or ``ld.lld: command not found``
+    The compiler or linker for the C test is missing. Install the tools in step 1.
+
+``QEMU exited with code 3``
+    The C test reported a failure. The ``[QEMU]`` lines in the log show which check failed.
 
 Building The Docs
 -----------------
@@ -105,31 +176,3 @@ Building The Docs
     cd doc
     make html
     <browser> build/html/index.html
-
-Running the Examples
---------------------
-
-The examples are located in the examples directory. To run the examples, you will need to have a HDL simulator installed, the default is `Verilator <https://www.veripool.org/wiki/verilator>`_.
-
-To run all examples:
-
-.. code-block:: bash
-
-    cd examples
-    make sim
-
-To clean up the examples:
-
-.. code-block:: bash
-
-    cd examples
-    make clean
-
-Alternatively, you can run each example individually:
-
-.. code-block:: bash
-
-    cd examples/qemu/qemu-5
-    make sim
-
-If using Verilator all examples generate `vcd <https://en.wikipedia.org/wiki/Value_change_dump>`_ files.

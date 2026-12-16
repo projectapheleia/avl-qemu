@@ -1,11 +1,33 @@
 #!/usr/bin/env python3
+# Copyright 2025 Apheleia
+#
+# Description:
+# Apheleia Verification Library QEMU installer
+
+"""
+Clone QEMU, add the custom AVL device (avl-hook) and build it from source.
+
+Installed as the ``install-qemu-avl-device`` command.
+"""
+
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 
 
-def run_command(command, cwd=None):
+def run_command(command: list[str], cwd: str | None = None) -> int:
+    """
+    Run a command, streaming its output to the console.
+
+    :param command: The command and its arguments.
+    :type command: list[str]
+    :param cwd: Directory to run the command in.
+    :type cwd: str | None
+    :return: The exit code of the command.
+    :rtype: int
+    """
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -26,12 +48,18 @@ def run_command(command, cwd=None):
         print(f"--- Command Failed (Exit Code: {process.returncode}) ---")
     return process.returncode
 
-def main():
+def main() -> int:
+    """
+    Clone QEMU into ``--path``, add the AVL device and build it.
+
+    :return: 0 on success, 1 on failure.
+    :rtype: int
+    """
     nproc = os.cpu_count()
     parser = argparse.ArgumentParser(description="Git Clone and configure qemu with the custom avl device")
     parser.add_argument("--path", type=str, required=True, help="Install Path")
     parser.add_argument("--clean", action="store_true", help="Clean existing installation")
-    parser.add_argument("--nproc", type=int, help=f"Number of processors to use when building QEMU (default: {nproc})")
+    parser.add_argument("--nproc", type=int, default=nproc, help="Number of processors to use when building QEMU (default: all)")
 
     args = parser.parse_args()
 
@@ -39,7 +67,10 @@ def main():
     if os.path.exists(args.path):
         if args.clean:
             print(f"Cleaning existing directory {args.path}...")
-            os.system(f"rm -rf {args.path}")
+            if os.path.isdir(args.path) and not os.path.islink(args.path):
+                shutil.rmtree(args.path)
+            else:
+                os.remove(args.path)
         else:
             print(f"Directory {args.path} already exists. Please choose a different path.")
             return 1
@@ -62,8 +93,8 @@ def main():
     custom_device_file = os.path.join(os.path.dirname(__file__), "../device/avl.c")
     qemu_source_dir = os.path.join(args.path, "hw", "misc")
     try:
-        os.system(f"cp {custom_device_file} {qemu_source_dir}")
-    except Exception as e:
+        shutil.copy(custom_device_file, qemu_source_dir)
+    except OSError as e:
         print(f"Error copying file {custom_device_file} to {qemu_source_dir}: {e}")
         return 1
 
@@ -93,8 +124,17 @@ def main():
         print(f"Error creating install directory: {install_dir}")
         return 1
 
-    print(f"Install successful. To use: export QEMU_HOME={install_dir}")
+    # On macOS the bundle only holds the unsigned binary - link the signed one so QEMU_HOME/bin is the same on every host
+    qemu_bin = os.path.join(install_dir, "bin", "qemu-system-x86_64")
+    built_bin = os.path.join(cwd, "qemu-system-x86_64")
+    if not os.path.exists(qemu_bin):
+        if not os.path.exists(built_bin):
+            print(f"Error: QEMU binary not found: {built_bin}")
+            return 1
+        os.symlink(os.path.abspath(built_bin), qemu_bin)
+
+    print(f"Install successful. To use: export QEMU_HOME={os.path.abspath(install_dir)}")
     return 0
 
 if __name__ == "__main__":
-  sys.exit(main())
+    sys.exit(main())

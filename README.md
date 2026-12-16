@@ -1,7 +1,7 @@
-# AVL-QEMU- Apheleia Verification Library QEMU Component
+# AVL-QEMU - Apheleia Verification Library QEMU Component
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/Python-3.7%2B-blue)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
 
 
 AVL-QEMU has been developed by experienced, industry professional verification engineers to provide a simple, \
@@ -12,7 +12,12 @@ AVL is built on the [CocoTB](https://docs.cocotb.org/en/stable/) framework.
 
 ## CocoTB 2.0
 
-AVL-QEMU supports CocoTB2.0 https://docs.cocotb.org/en/development/upgrade-2.0.html. This was introduced in v0.2.0.
+AVL-QEMU supports CocoTB2.0 https://docs.cocotb.org/en/development/upgrade-2.0.html.
+
+## Platform Support
+
+- Linux (x86_64)
+- macOS (Apple Silicon)
 
 ## Component Features
 
@@ -21,32 +26,31 @@ AVL-QEMU supports CocoTB2.0 https://docs.cocotb.org/en/development/upgrade-2.0.h
 
 ---
 
-## 📦 Installation
+## 🚀 Getting Started From a Clean Machine
 
-### Using `pip`
+These four steps take a clean machine to a passing example. The [Quickstart Guide](doc/source/quickstart/quickstart.rst) has the same steps with more detail and a troubleshooting section.
+
+### 1. Install the tools
+
+You need Python 3.10 or later, an HDL simulator ([Verilator](https://www.veripool.org/verilator/) below), the tools to build QEMU and [clang](https://clang.llvm.org/) with [lld](https://lld.llvm.org/) for the example C test.
+
+Linux (Debian / Ubuntu):
 ```sh
-# Standard build
-pip install avl-qemu
-
-# Development build
-pip install avl-qemu[dev]
+sudo apt install build-essential git python3 python3-venv python3-dev \
+    ninja-build pkg-config libglib2.0-dev libpixman-1-dev flex bison \
+    clang lld verilator graphviz
 ```
 
-### Install from Source
+macOS ([Homebrew](https://brew.sh/)):
 ```sh
-git clone https://github.com/projectapheleia/avl-qemu.git
-cd avl-qemu
-
-# Standard build
-pip install .
-
-# Development build
-pip install .[dev]
+xcode-select --install
+brew install python ninja pkgconf glib pixman \
+    lld verilator graphviz
 ```
 
-Alternatively if you want to create a [virtual environment](https://docs.python.org/3/library/venv.html) rather than install globally a script is provided. This will install, with edit privileges to local virtual environment.
+### 2. Install AVL-QEMU
 
-This script assumes you have [Graphviz](https://graphviz.org/download/) and appropriate simulator installed, so all examples and documentation will build out of the box.
+This creates a [virtual environment](https://docs.python.org/3/library/venv.html), installs AVL-QEMU in editable mode with all dependencies and selects Verilator as the default simulator. Source it again in every new terminal.
 
 ```sh
 git clone https://github.com/projectapheleia/avl-qemu.git
@@ -54,24 +58,38 @@ cd avl-qemu
 source avl-qemu.sh
 ```
 
-### Configuring and Building Custom QEMU
+### 3. Build QEMU with the AVL device
 
-AVL-QEMU relies on a custom device install of QEMU. This can only be done when you [build QEMU from source](https://www.qemu.org/download/).
-
-A script is provided to download, configure and build QEMU for the user from source.
+AVL-QEMU relies on a custom QEMU device, which can only be added when you [build QEMU from source](https://www.qemu.org/download/). The `install-qemu-avl-device` command clones QEMU, adds the device and builds it. The build takes several minutes.
 
 ```sh
-usage: install-qemu-avl-device [-h] --path PATH [--clean] [--nproc NPROC]
-
-Git Clone and configure qemu with the custom avl device
-
-options:
-  -h, --help     show this help message and exit
-  --path PATH    Install Path
-  --clean        Clean existing installation
-  --nproc NPROC  Number of processors to use when building QEMU (default: 16)
+install-qemu-avl-device --path ~/qemu-avl
+export QEMU_HOME=~/qemu-avl/build/qemu-bundle/usr/local
 ```
-:w
+
+Set `QEMU_HOME` in every terminal that runs a simulation. To rebuild into an existing path add `--clean`, which deletes that directory first.
+
+### 4. Run the example
+
+```sh
+cd examples/x86
+make sim
+```
+
+A passing run prints the `[QEMU]` output of the C test, ending in `Exiting QEMU...`, followed by `example.test passed`.
+
+## 📦 Installing Only the Library
+
+```sh
+# From PyPI
+pip install avl-qemu
+
+# From source
+pip install .
+
+# From source, with the development tools
+pip install .[dev]
+```
 
 ## 📖 Documentation
 
@@ -79,7 +97,7 @@ In order to build the documentation you must have installed the development buil
 
 ### Build from Source
 ```sh
-cd docs
+cd doc
 make html
 <browser> build/html/index.html
 ```

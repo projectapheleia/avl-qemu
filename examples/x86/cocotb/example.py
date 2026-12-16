@@ -1,7 +1,7 @@
-# Copyright 2024 Apheleia
+# Copyright 2025 Apheleia
 #
 # Description:
-# Apheleia attributes example
+# Apheleia Verification Library QEMU x86 example
 
 
 import avl

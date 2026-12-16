@@ -1,4 +1,4 @@
-.. avl-axi-strean documentation master file
+.. avl-qemu documentation master file
 
 Apheleia Verification Library - QEMU Integration Documentation
 ==============================================================

@@ -1,12 +1,13 @@
 # Copyright 2025 Apheleia
 #
 # Description:
-# Apheleia Verification Library Agent Configuration
+# Apheleia Verification Library QEMU x86 Agent
 
 import os
 import struct
 import subprocess
 import threading
+from collections.abc import Awaitable, Callable
 
 import avl
 import cocotb
@@ -22,7 +23,7 @@ class X86Agent(avl.Agent):
     # QEMU Binary
     BIN = os.path.join(os.environ.get("QEMU_HOME", os.path.expanduser("~")), "bin/qemu-system-x86_64")
 
-    # Incoming request paramters
+    # Incoming request parameters
     REQUEST_PIPE = "./AVL_QEMU_IN"
     REQUEST_FMT = '<QIIQI'
     REQUEST_SIZE = struct.calcsize(REQUEST_FMT)
@@ -34,6 +35,9 @@ class X86Agent(avl.Agent):
 
     # Ranges File - defines memory regions
     RANGES_FILE = "./avl_map.txt"
+
+    # Maximum number of memory ranges - must match MAX_REGIONS in the QEMU device (avl.c)
+    MAX_RANGES = 16
 
     # Kernel - c test to be executed on QEMU side
     KERNEL = "./c/kernel.elf"
@@ -47,8 +51,8 @@ class X86Agent(avl.Agent):
 
         :param name: The name of the agent.
         :type name: str
-        :param parent_agent: Optional parent agent for hierarchical structuring.
-        :type parent_agent: avl.Component
+        :param parent: The parent component in the AVL hierarchy.
+        :type parent: avl.Component
         :return: None
         """
         super().__init__(name, parent)
@@ -63,6 +67,9 @@ class X86Agent(avl.Agent):
 
         # Handle to the QEMU process
         self.qemu_proc = None
+
+        # First failure of the link to QEMU, reported by run_phase
+        self.error_ = None
 
         # Supported ranges
         self.ranges = []
@@ -79,14 +86,14 @@ class X86Agent(avl.Agent):
                         "-m", "128M",
                         "-display", "none",
                         "-serial", "mon:stdio",
-                        "-device", "avl-hook,file=avl_map.txt",
+                        "-device", f"avl-hook,file={self.RANGES_FILE}",
                         "-device", "isa-debug-exit,iobase=0x501,iosize=0x04",
         ]
 
         # Monitor / Handle memory access from qemu in a separate thread
         cocotb.start_soon(self._handle_pipe_())
 
-    def add_range(self, name: str, start: int, size: int, read_cb: callable, write_cb : callable) -> None:
+    def add_range(self, name: str, start: int, size: int, read_cb: Callable[[int, int], Awaitable[int]], write_cb: Callable[[int, int, int], Awaitable[None]]) -> None:
         """
         Add a memory range to the agent's configuration.
 
@@ -96,10 +103,10 @@ class X86Agent(avl.Agent):
         :type start: int
         :param size: The size of the region
         :type size: int
-        :param read_cb: callback function for read operations on this range.
-        :type read_cb: callable
-        :param write_cb: callback function for write operations on this range.
-        :type write_cb: callable
+        :param read_cb: async callback (addr, size) returning the data read from this range.
+        :type read_cb: Callable[[int, int], Awaitable[int]]
+        :param write_cb: async callback (addr, size, data) for write operations on this range.
+        :type write_cb: Callable[[int, int, int], Awaitable[None]]
         :return: None
         """
 
@@ -134,7 +141,7 @@ class X86Agent(avl.Agent):
 
         for v in self.pipes.values():
             if v["fd"] is not None:
-                v["fd"].close()
+                os.close(v["fd"])
                 v["fd"] = None
             if os.path.exists(v["path"]):
                 os.remove(v["path"])
@@ -145,37 +152,85 @@ class X86Agent(avl.Agent):
 
         This method continuously reads from the input pipe, processes requests based on their type (fetch, load, store), and sends responses back through the output pipe.
 
-        By default no time is consumed when there are no requests or when handling exceptions, allowing for efficient communication without unnecessary delays.
+        By default no time is consumed when there are no requests, allowing for efficient communication without unnecessary delays.
+
+        Any failure while reading or serving a request kills QEMU and is reported by run_phase.
         """
 
         while True:
+            # Pipes are closed once QEMU has exited
+            if self.pipes["in"]["fd"] is None:
+                break
+
+            # Only an empty pipe is expected here - any other error is a broken link
             try:
                 data = os.read(self.pipes["in"]["fd"], self.REQUEST_SIZE)
-
-                if not data or len(data) < self.REQUEST_SIZE:
-                    await NextTimeStep()
-                    continue
-
-                # Unpack the packet
-                addr, size, type_, data_, region_id = struct.unpack(self.REQUEST_FMT, data)
-
-                if type_ == 2: # STORE
-                    await self.ranges[region_id][4](addr, size, data_)
-                else: # LOAD
-                    rdata = await self.ranges[region_id][3](addr, size)
-
-                    # Pack and write back to the pipe
-                    response = struct.pack(self.RESPONSE_FMT, 1, rdata)
-                    os.write(self.pipes["out"]["fd"], response)
-
             except BlockingIOError:
                 if self.qemu_proc and self.qemu_proc.poll() is not None:
                     break
                 await NullTrigger()
                 continue
-            except OSError:
-                await NullTrigger()
+            except OSError as e:
+                self._abort_(e)
+                break
+
+            if not data:
+                await NextTimeStep()
                 continue
+
+            # A failed request cannot be recovered - QEMU may be blocked waiting on the response
+            try:
+                await self._dispatch_(data)
+            except Exception as e:
+                self._abort_(e)
+                break
+
+    async def _dispatch_(self, data: bytes) -> None:
+        """
+        Decode a single request from QEMU, call the callback of its memory range and, for a load, send the response.
+
+        :param data: The raw request packet read from the pipe.
+        :type data: bytes
+        :raises ValueError: If the request is malformed or the callback returns data wider than the access.
+        :return: None
+        """
+        # Requests are written atomically by QEMU, so a short read means the stream is corrupt
+        if len(data) != self.REQUEST_SIZE:
+            raise ValueError(f"Short request from QEMU: {len(data)} of {self.REQUEST_SIZE} bytes")
+
+        # Unpack the packet
+        addr, size, type_, data_, region_id = struct.unpack(self.REQUEST_FMT, data)
+
+        if region_id >= len(self.ranges):
+            raise ValueError(f"Request from QEMU for unknown region {region_id} (addr=0x{addr:x})")
+
+        name, _start, _size, read_cb, write_cb = self.ranges[region_id]
+
+        if type_ == 2: # STORE
+            await write_cb(addr, size, data_)
+        else: # LOAD
+            rdata = await read_cb(addr, size)
+
+            if not isinstance(rdata, int) or rdata < 0 or rdata >> (8 * size):
+                raise ValueError(f"Read callback of range '{name}' returned {rdata!r} for a {size} byte read at 0x{addr:x}")
+
+            # Pack and write back to the pipe
+            response = struct.pack(self.RESPONSE_FMT, 1, rdata)
+            os.write(self.pipes["out"]["fd"], response)
+
+    def _abort_(self, error: Exception) -> None:
+        """
+        Record a failure of the link to QEMU and kill QEMU.
+
+        Killing QEMU ends the wait in run_phase, which reports the recorded error.
+
+        :param error: The exception which broke the link.
+        :type error: Exception
+        :return: None
+        """
+        self.error_ = error
+        if self.qemu_proc and self.qemu_proc.poll() is None:
+            self.qemu_proc.kill()
 
     def _qemu_stdout_reader_(self, proc : subprocess.Popen) -> None:
         """
@@ -202,13 +257,13 @@ class X86Agent(avl.Agent):
 
         # Create file with memory ranges for plugin
         assert len(self.ranges) > 0, "At least one memory range must be added to the agent configuration using add_range() before running the agent."
-        assert len(self.ranges) < 16, "A maximum of 16memory ranges can be added to the agent configuration due to region_id being a single byte in the communication protocol."
+        assert len(self.ranges) <= self.MAX_RANGES, f"A maximum of {self.MAX_RANGES} memory ranges can be added to the agent configuration, as limited by the QEMU device."
 
         if os.path.exists(self.RANGES_FILE):
             os.remove(self.RANGES_FILE)
 
         with open(self.RANGES_FILE, "w") as f:
-            f.write(f"{self.REQUEST_PIPE},{self.RESPONSE_PIPE}\n")
+            f.write(f"{self.pipes['in']['path']},{self.pipes['out']['path']}\n")
             for _name, start, size, _read_cb, _write_cb in self.ranges:
                 f.write(f"0x{start:x},0x{size:x}\n")
 
@@ -227,9 +282,15 @@ class X86Agent(avl.Agent):
         while self.qemu_proc.poll() is None:
             await Timer(self.POLL_PERIOD_NS, unit="ns")
 
+        # QEMU has exited - close and remove the pipes
+        self._close_pipe_()
+
+        # A failure on the AVL side killed QEMU - report the cause, not the exit code
+        if self.error_ is not None:
+            self.fatal(f"QEMU killed after request handling failed: {type(self.error_).__name__}: {self.error_}")
+
         # Check exit code
         if self.qemu_proc.returncode != 33:
-            self._close_pipe_()  # Ensure pipes are closed if QEMU exits with error
             self.fatal(f"QEMU exited with code {self.qemu_proc.returncode}")
 
         self.drop_objection()

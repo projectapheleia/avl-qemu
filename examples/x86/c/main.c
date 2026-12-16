@@ -25,7 +25,7 @@ void kprint(const char* str) {
 void main() {
     kprint("Hello from Bare Metal!\n");
 
-    kprint("Testing 1 byte write / read\n");
+    kprint("Testing 32-bit write / read of 0x41\n");
     avl_buffer[0] = 0x41; // Write 'A' to the buffer
     if (avl_buffer[0] == 0x41) {
         kprint("Read back success: Got 'A'\n");
@@ -34,8 +34,8 @@ void main() {
         outb(DEBUG_EXIT_PORT, STATUS_FAIL);
     }
 
-    kprint("Testing 4 byte write / read\n");
-    avl_buffer[1] = 0xCAFEBABE; // Write a known
+    kprint("Testing 32-bit write / read of 0xCAFEBABE\n");
+    avl_buffer[1] = 0xCAFEBABE; // Write a known pattern
     if (avl_buffer[1] == 0xCAFEBABE) {
         kprint("Read back success: Got 0xCAFEBABE\n");
     } else {

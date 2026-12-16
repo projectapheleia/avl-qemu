@@ -1,8 +1,6 @@
 /* Tell the linker that the entry point is the _start label in boot.s */
 ENTRY(_start)
 
-ENTRY(_start)
-
 SECTIONS
 {
     . = 1M;
