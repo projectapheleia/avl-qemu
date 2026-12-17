@@ -1,6 +1,6 @@
 [project]
 name = "avl-qemu"
-version = "0.1.0"
+version = "1.0.0"
 description = "Apheleia Verification Library - QEMU verification component"
 authors = [{name = "avl", email = "avl@projectapheleia.net"}]
 maintainers = [{name = "avl", email = "avl@projectapheleia.net"}]
@@ -9,7 +9,7 @@ license = {file = "LICENSE"}
 readme = "README.md"
 requires-python = ">=3.10"
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Programming Language :: Python"
 ]
 dependencies = [

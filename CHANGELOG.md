@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [v1.0.0] - 2026-12-16
 
 ### Added
 - RISC-V support: `RiscvAgent`, for the 64-bit virt machine, and a RISC-V example
