@@ -14,7 +14,7 @@ VERILOG_INCLUDE_DIRS +=
 COMPILE_ARGS         +=
 
 # TOPLEVEL is the name of the toplevel module in your Verilog or VHDL file
-TOPLEVEL             := example_hdl
+TOPLEVEL             ?= example_hdl
 PYTHONPATH           := $(CURDIR)/cocotb:$(CURDIR)/../common/cocotb
 export PYTHONPATH
 

@@ -6,7 +6,10 @@
 # The machine is that of the Arm example, so its boot code, platform and linker script are used
 
 ARM     = ../../arm/c
-VPATH   = $(ARM)
+# Only its sources: its objects must not be taken for those of this test
+vpath %.c  $(ARM)
+vpath %.s  $(ARM)
+vpath %.ld $(ARM)
 MAIN    = main.c
 
 TARGET  = --target=aarch64-none-elf

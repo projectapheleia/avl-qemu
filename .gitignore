@@ -44,3 +44,4 @@ avl_map*.txt
 AVL_QEMU_IN*
 AVL_QEMU_OUT*
 *trace.csv
+AVL_QEMU_EVENT*

@@ -7,6 +7,8 @@
 - Arm support: `ArmAgent`, for the 64-bit (AArch64) virt machine, and an Arm example
 - Multiple agents in one simulation: the pipes and ranges file are named after the agent. `examples/system` runs an x86, a RISC-V and an Arm CPU sharing one DUT
 - `examples/amba`: an Arm CPU whose loads and stores are driven onto an AXI and an APB bus by the avl-axi and avl-apb UVCs
+- Interrupts: `add_irq()` and `set_irq()` of the agent make a signal of the HDL interrupt the software. `examples/irq_x86`, `examples/irq_riscv` and `examples/irq_arm` have a timer which interrupts the CPU
+- `event_pipe` factory variable of the agent
 - `ranges_file` factory variable of the agent
 - `QemuAgent`, the base class common to every architecture
 - `install-qemu-avl-device --arch` selects the guest architectures QEMU is built for
@@ -18,6 +20,9 @@
 
 ### Changed
 - The QEMU device is no longer a PCI device, so it can be added to any machine. Existing QEMU builds must be rebuilt
+- The Arm machine is given a GICv2 (`gic-version=2`)
+- The x86 machine no longer restarts after a fault the software cannot handle (`-no-reboot`), so the test fails instead of running forever
+- Every agent needs a QEMU built with this version of the device
 - A 64-bit access of the software is one access of a range. QEMU split it into two 32-bit accesses before. Existing QEMU builds must be rebuilt
 - The example DUT, testbench and C test are shared by the examples of every architecture
 - A failure of the link between QEMU and AVL stops the test with the cause, instead of hanging

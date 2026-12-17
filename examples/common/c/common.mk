@@ -8,6 +8,7 @@
 #   CMODEL   - the code model flags, for the compiler only
 #   LDFLAGS  - the linker flags
 #   MAIN     - the test, by default the one common to every example
+#   EXTRA    - objects of the test other than its boot code, platform and main
 
 # clang and lld build for any architecture on any host, so the flow is the same on Linux and macOS
 CC      = clang
@@ -20,7 +21,7 @@ MAIN   ?= $(COMMON)/main.c
 CFLAGS  = $(TARGET) $(ARCH) $(CMODEL) -ffreestanding -O2 -Wall -fno-stack-protector -I$(COMMON)
 ASFLAGS = $(TARGET) $(ARCH)
 
-OBJS    = boot.o platform.o main.o
+OBJS    = boot.o platform.o main.o $(EXTRA)
 
 all: $(KERNEL)
 

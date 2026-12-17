@@ -7,14 +7,21 @@
  * A bus-less device, so it can be added to any machine of any architecture.
  * It maps the ranges of its map file into the system memory and forwards
  * accesses to them to AVL.
+ *
+ * AVL can also raise events, which do not wait for an access of the guest.
+ * They arrive on their own pipe and drive interrupt lines of the interrupt
+ * controller of the machine.
  */
 
 #include "qemu/osdep.h"
 #include "hw/qdev-core.h"
 #include "hw/qdev-properties.h"
+#include "hw/irq.h"
+#include "hw/isa/isa.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
 #include "qemu/notify.h"
+#include "qemu/main-loop.h"
 #include "sysemu/sysemu.h"
 #include "exec/memory.h"
 #include "exec/address-spaces.h"
@@ -23,6 +30,7 @@
 
 #define TYPE_AVL_DEVICE "avl-hook"
 #define MAX_REGIONS 16
+#define MAX_IRQS 64
 
 OBJECT_DECLARE_SIMPLE_TYPE(AvlDevice, AVL_DEVICE)
 
@@ -43,6 +51,16 @@ typedef struct {
     uint64_t data;
 } __attribute__((packed)) ResponsePacket;
 
+/*
+ * 12-byte packet matching Python: struct.pack('<III', type, id, value)
+ * For an interrupt the id is the line and the value is its level
+ */
+typedef struct {
+    uint32_t type;      /* 1: Interrupt */
+    uint32_t id;
+    uint32_t value;
+} __attribute__((packed)) EventPacket;
+
 typedef struct AvlRegion {
     MemoryRegion mr;
     uint64_t base_addr;
@@ -58,6 +76,16 @@ struct AvlDevice {
     AvlRegion regions[MAX_REGIONS];
     int num_regions;
     Notifier exit_notifier;
+
+    /* Events: the pipe, a packet which has not arrived in full, and the interrupt lines */
+    char *event_path;
+    int event_fd;
+    uint8_t event_buf[sizeof(EventPacket)];
+    size_t event_len;
+    char *irqchip;
+    uint32_t irq_base;
+    uint32_t num_irqs;
+    qemu_irq irqs[MAX_IRQS];
 };
 
 /* Set once the link to AVL has failed - nothing more is sent */
@@ -97,6 +125,48 @@ static void avl_link_fail(const char *what, hwaddr addr) {
     exit(1);
 }
 
+/*
+ * Apply every event AVL has sent. Called with the BQL held: by the main loop
+ * when the pipe is readable, and by a load once it has its response.
+ */
+static void avl_event_drain(void *opaque) {
+    AvlDevice *s = opaque;
+
+    if (s->event_fd < 0) {
+        return;
+    }
+
+    for (;;) {
+        ssize_t n = read(s->event_fd, s->event_buf + s->event_len,
+                         sizeof(s->event_buf) - s->event_len);
+
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            /* Nothing more to read. AVL keeps the pipe open, so it has no end */
+            return;
+        }
+
+        s->event_len += n;
+        if (s->event_len < sizeof(s->event_buf)) {
+            continue;
+        }
+        s->event_len = 0;
+
+        EventPacket ev;
+        memcpy(&ev, s->event_buf, sizeof(ev));
+
+        if (ev.type != 1 || ev.id >= s->num_irqs) {
+            error_report("avl-hook: unknown event (type %u, id %u) from AVL",
+                         ev.type, ev.id);
+            avl_link_down = true;
+            exit(1);
+        }
+        qemu_set_irq(s->irqs[ev.id], ev.value != 0);
+    }
+}
+
 static uint64_t avl_read(void *opaque, hwaddr addr, unsigned size) {
     AvlRegion *region = (AvlRegion *)opaque;
     AvlDevice *s = region->parent;
@@ -123,6 +193,12 @@ static uint64_t avl_read(void *opaque, hwaddr addr, unsigned size) {
         avl_link_down = true;
         exit(1);
     }
+
+    /*
+     * AVL sends the events it has before the response. Applying them here
+     * means the guest sees them before the instruction after the load.
+     */
+    avl_event_drain(s);
 
     return res.data;
 }
@@ -189,7 +265,43 @@ static void avl_realize(DeviceState *dev, Error **errp) {
 
     s->out_fd = -1;
     s->in_fd = -1;
+    s->event_fd = -1;
+    s->event_len = 0;
     s->num_regions = 0;
+
+    /* Find the interrupt lines before anything is opened or mapped */
+    if (s->event_path) {
+        bool ambiguous = false;
+        Object *chip = s->irqchip ? object_resolve_path_type("", s->irqchip, &ambiguous) : NULL;
+
+        if (!chip || ambiguous) {
+            error_setg(errp, "avl-hook: 'events' needs 'irqchip', the type of the one interrupt controller or ISA bus of the machine (%s)",
+                       !s->irqchip ? "not set" : ambiguous ? "more than one found" : "not found");
+            return;
+        }
+        if (s->num_irqs == 0 || s->num_irqs > MAX_IRQS) {
+            error_setg(errp, "avl-hook: 'num-irqs' must be 1 to %d", MAX_IRQS);
+            return;
+        }
+        if (object_dynamic_cast(chip, TYPE_ISA_BUS)) {
+            /* An x86 PC: the lines are the interrupts of the ISA bus, which reach the PIC and the I/O APIC */
+            if (s->irq_base + s->num_irqs > ISA_NUM_IRQS) {
+                error_setg(errp, "avl-hook: the ISA bus has %d interrupts", ISA_NUM_IRQS);
+                return;
+            }
+            for (uint32_t i = 0; i < s->num_irqs; i++) {
+                s->irqs[i] = ISA_BUS(chip)->irqs_in[s->irq_base + i];
+            }
+        } else if (object_dynamic_cast(chip, TYPE_DEVICE)) {
+            /* An interrupt controller: the lines are its inputs */
+            for (uint32_t i = 0; i < s->num_irqs; i++) {
+                s->irqs[i] = qdev_get_gpio_in(DEVICE(chip), s->irq_base + i);
+            }
+        } else {
+            error_setg(errp, "avl-hook: 'irqchip' %s has no interrupt inputs", s->irqchip);
+            return;
+        }
+    }
 
     if (!s->file_path) {
         error_setg(errp, "avl-hook: 'file' property required");
@@ -280,19 +392,34 @@ static void avl_realize(DeviceState *dev, Error **errp) {
     }
     s->num_regions = n;
 
+    /* AVL holds the event pipe open, so this does not block. The main loop applies the events */
+    if (s->event_path) {
+        s->event_fd = open(s->event_path, O_RDONLY | O_NONBLOCK);
+        if (s->event_fd < 0) {
+            error_setg(errp, "avl-hook: Failed to open event pipe: %s", s->event_path);
+            return;
+        }
+        qemu_set_fd_handler(s->event_fd, avl_event_drain, NULL, s);
+    }
+
     s->exit_notifier.notify = avl_exit_notify;
     qemu_add_exit_notifier(&s->exit_notifier);
 }
 
 static Property avl_properties[] = {
     DEFINE_PROP_STRING("file", AvlDevice, file_path),
+    /* Events: the pipe, the type of the interrupt controller or ISA bus, its first input line and the number of lines */
+    DEFINE_PROP_STRING("events", AvlDevice, event_path),
+    DEFINE_PROP_STRING("irqchip", AvlDevice, irqchip),
+    DEFINE_PROP_UINT32("irq-base", AvlDevice, irq_base, 0),
+    DEFINE_PROP_UINT32("num-irqs", AvlDevice, num_irqs, 0),
     DEFINE_PROP_END_OF_LIST(),
 };
 
 static void avl_class_init(ObjectClass *klass, void *data) {
     DeviceClass *dc = DEVICE_CLASS(klass);
     dc->realize = avl_realize;
-    dc->desc = "AVL memory hook";
+    dc->desc = "AVL memory and interrupt hook";
     /* The regions stay mapped for the life of QEMU */
     dc->hotpluggable = false;
     set_bit(DEVICE_CATEGORY_MISC, dc->categories);

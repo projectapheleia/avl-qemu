@@ -47,6 +47,20 @@ class QemuAgent(avl.Agent):
     RESPONSE_PIPE = "./AVL_QEMU_OUT"
     RESPONSE_FMT = '<IQ'
 
+    # Outgoing event parameters. An event does not wait for an access of the software: (type, id, value)
+    EVENT_PIPE = "./AVL_QEMU_EVENT"
+    EVENT_FMT = '<III'
+    EVENT_IRQ = 1
+
+    # Interrupts: the QEMU type of the interrupt controller of the machine, the first of its input lines given
+    # to the agent and the number of lines. None if the agent of the architecture does not support interrupts.
+    IRQ_CHIP = None
+    IRQ_BASE = 0
+    NUM_IRQS = 0
+
+    # The lines which can be given to add_irq(). None for all of them: 0 to NUM_IRQS - 1.
+    IRQ_LINES = None
+
     # Ranges File - defines memory regions
     RANGES_FILE = "./avl_map.txt"
 
@@ -81,6 +95,13 @@ class QemuAgent(avl.Agent):
                       "out":
                         {"path": avl.Factory.get_variable(f"{full_name}.response_pipe", f"{self.RESPONSE_PIPE}.{full_name}"), "fd": None}
                       }
+
+        # Events are sent on their own pipe, as QEMU does not ask for them
+        if self.IRQ_CHIP is not None:
+            self.pipes["event"] = {"path": avl.Factory.get_variable(f"{full_name}.event_pipe", f"{self.EVENT_PIPE}.{full_name}"), "fd": None}
+
+        # Interrupt lines by name: the line, the level last sent to QEMU and the signal which drives it
+        self.irqs = {}
 
         # File which gives the pipes and the memory ranges to the QEMU device
         root, ext = os.path.splitext(self.RANGES_FILE)
@@ -126,7 +147,7 @@ class QemuAgent(avl.Agent):
                         "-m", self.MEMORY,
                         "-display", "none",
                         "-serial", "mon:stdio",
-                        "-device", f"avl-hook,file={self.ranges_file}",
+                        "-device", f"avl-hook,file={self.ranges_file}{self._event_args_()}",
         ]
 
         # Monitor / Handle memory access from qemu in a separate thread
@@ -140,6 +161,109 @@ class QemuAgent(avl.Agent):
         :rtype: list[str]
         """
         return []
+
+    def _event_args_(self) -> str:
+        """
+        The properties of the QEMU device which give it the event pipe and the interrupt lines.
+
+        :return: The properties, each with a leading comma, or an empty string if the agent has no events.
+        :rtype: str
+        """
+        if self.IRQ_CHIP is None:
+            return ""
+        return f",events={self.pipes['event']['path']},irqchip={self.IRQ_CHIP},irq-base={self.IRQ_BASE},num-irqs={self.NUM_IRQS}"
+
+    def add_irq(self, name: str, line: int, signal=None) -> None:
+        """
+        Add an interrupt line to the software. The line is level sensitive and starts low.
+
+        The line is an input of the interrupt controller of the machine. The interrupt number the software sees
+        for a line is given by the agent of the architecture.
+
+        With a signal, the line follows the signal. Without one, drive the line with set_irq().
+
+        A change of the line reaches the software without waiting for an access, so the instruction at which it
+        arrives is not repeatable. There is one fixed point: a change made before the response of a blocking load
+        is seen before the instruction after the load.
+
+        :param name: The name of the interrupt.
+        :type name: str
+        :param line: The line. The agent of the architecture gives the lines which can be used.
+        :type line: int
+        :param signal: The signal of the HDL which drives the line. Any bit which is set raises the line.
+        :type signal: cocotb.handle.ValueObjectBase | None
+        :raises NotImplementedError: If the agent of the architecture does not support interrupts.
+        :raises ValueError: If the name or the line is in use, or the line is out of range.
+        :return: None
+        """
+        if self.IRQ_CHIP is None:
+            raise NotImplementedError(f"{type(self).__name__} does not support interrupts")
+        if name in self.irqs:
+            raise ValueError(f"Interrupt '{name}' has already been added")
+        lines = self.IRQ_LINES if self.IRQ_LINES is not None else range(self.NUM_IRQS)
+        if line not in lines:
+            raise ValueError(f"Interrupt '{name}' is line {line}, which is not one of {', '.join(str(i) for i in lines)}")
+        if any(i["line"] == line for i in self.irqs.values()):
+            raise ValueError(f"Interrupt '{name}' is line {line}, which is in use")
+
+        self.irqs[name] = {"line": line, "level": 0, "signal": signal}
+        if signal is not None:
+            cocotb.start_soon(self._watch_irq_(name))
+
+    def set_irq(self, name: str, level: int | bool) -> None:
+        """
+        Drive an interrupt line of the software. Nothing is sent if the line is already at the level.
+
+        :param name: The name given to add_irq().
+        :type name: str
+        :param level: The level of the line.
+        :type level: int | bool
+        :return: None
+        """
+        irq = self.irqs[name]
+        level = int(bool(level))
+        if level == irq["level"]:
+            return
+        irq["level"] = level
+
+        # The pipe is closed once QEMU has exited
+        fd = self.pipes["event"]["fd"]
+        if fd is None:
+            return
+        try:
+            os.write(fd, struct.pack(self.EVENT_FMT, self.EVENT_IRQ, irq["line"], level))
+        except OSError as e:
+            self._abort_(e)
+
+    @staticmethod
+    def _irq_level_(signal) -> int:
+        """
+        :return: The level of the interrupt line driven by a signal. A signal which is not resolved (X or Z) is low.
+        :rtype: int
+        """
+        value = signal.value
+        return int(value.is_resolvable and int(value) != 0)
+
+    async def _watch_irq_(self, name: str) -> None:
+        """
+        Make an interrupt line follow its signal.
+
+        :return: None
+        """
+        signal = self.irqs[name]["signal"]
+        while True:
+            self.set_irq(name, self._irq_level_(signal))
+            await signal.value_change
+
+    def _sync_irqs_(self) -> None:
+        """
+        Send the level of every interrupt line driven by a signal, if it has changed.
+
+        :return: None
+        """
+        for name, irq in self.irqs.items():
+            if irq["signal"] is not None:
+                self.set_irq(name, self._irq_level_(irq["signal"]))
 
     def add_range(
         self,
@@ -226,6 +350,7 @@ class QemuAgent(avl.Agent):
         This method continuously reads from the input pipe, processes requests based on their type (fetch, load, store), and sends responses back through the output pipe.
 
         By default no time is consumed when there are no requests, allowing for efficient communication without unnecessary delays.
+        Once an interrupt has been added, the simulation advances while there are no requests.
 
         Any failure while reading or serving a request kills QEMU and is reported by run_phase.
         """
@@ -233,6 +358,9 @@ class QemuAgent(avl.Agent):
         try:
             # Polling consumes no simulation time, so it must not start before QEMU can send a request
             await self.started_.wait()
+
+            # Set once QEMU has sent a request
+            served = False
 
             while True:
                 # Pipes are closed once QEMU has exited
@@ -245,7 +373,10 @@ class QemuAgent(avl.Agent):
                 except BlockingIOError:
                     if self.qemu_proc and self.qemu_proc.poll() is not None:
                         break
-                    await NullTrigger()
+                    # Software with interrupts waits for the hardware, so time must pass while QEMU has no request.
+                    # Without interrupts the software only waits in its accesses, and takes no time between them.
+                    # No time passes before the first request, while QEMU starts.
+                    await (Timer(self.POLL_PERIOD_NS, unit="ns") if self.irqs and served else NullTrigger())
                     continue
                 except OSError as e:
                     self._abort_(e)
@@ -254,6 +385,8 @@ class QemuAgent(avl.Agent):
                 if not data:
                     await NextTimeStep()
                     continue
+
+                served = True
 
                 # A failed request cannot be recovered - QEMU may be blocked waiting on the response
                 try:
@@ -413,6 +546,8 @@ class QemuAgent(avl.Agent):
         :type rdata: int
         :return: None
         """
+        # QEMU applies the events it has been sent when it takes the response, so the interrupts are sent first
+        self._sync_irqs_()
         os.write(self.pipes["out"]["fd"], struct.pack(self.RESPONSE_FMT, 1, rdata))
 
     def _check_data_(self, r: Range, addr: int, size: int, rdata: int) -> None:

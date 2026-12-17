@@ -162,6 +162,9 @@ The ``examples/amba`` example drives the loads and stores of an Arm CPU onto an 
 `avl-axi <https://github.com/projectapheleia/avl-axi>`_ and `avl-apb <https://github.com/projectapheleia/avl-apb>`_ UVCs. \
 Both are installed by ``avl-qemu.sh`` and by ``pip install .[dev]``. See :doc:`/integration/integration`.
 
+The ``examples/irq_x86``, ``examples/irq_riscv`` and ``examples/irq_arm`` examples have a timer in the DUT which interrupts the CPU. \
+The software sleeps, and jumps to its interrupt handler when the timer expires.
+
 To run all examples, with a pass / fail summary and the output of each in its own ``sim.log``:
 
 .. code-block:: bash

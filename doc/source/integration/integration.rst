@@ -122,6 +122,114 @@ The HDL sources of an example are those of its ``config.mk``, when it has one. T
 .. literalinclude:: ../../../examples/amba/config.mk
     :language: make
 
+Interrupts
+----------
+
+A signal of the HDL can interrupt the software: the CPU stops what it is doing, or wakes from sleep, and jumps to its \
+interrupt handler. Interrupts are supported by every agent.
+
+.. code-block:: python
+
+    cpu = avl_qemu.ArmAgent("cpu", self)
+    cpu.add_range("timer", 0x0F000000, 0x1000, self.read, self.write)
+
+    # Line 0 follows the signal
+    cpu.add_irq("timer", 0, signal=dut.irq)
+
+``add_irq()`` adds an interrupt line. A line is level sensitive: the interrupt is requested for as long as the line is high. \
+With a ``signal`` the line follows it. Without one, the testbench drives the line with ``set_irq(name, level)``.
+
+The lines are inputs of the interrupt controller of the machine, so the software enables and acknowledges them as it would on hardware.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Agent
+      - Interrupt controller
+      - Lines
+      - Interrupt seen by the software
+    * - ``X86Agent``
+      - Two 8259 PICs, at I/O ports ``0x20`` and ``0xA0``. The lines also reach the I/O APIC
+      - 5, 10 and 11
+      - The IRQ with the number of the line. The other IRQs belong to devices of the machine
+    * - ``RiscvAgent``
+      - PLIC at ``0x0C000000``
+      - 0 to 31
+      - Source ``RiscvAgent.IRQ_ID`` (64) + line
+    * - ``ArmAgent``
+      - GICv2: distributor at ``0x08000000``, CPU interface at ``0x08010000``
+      - 0 to 63
+      - Shared peripheral interrupt with ID ``ArmAgent.IRQ_ID`` (144) + line
+
+The interrupt controllers do not treat a line which stays high in the same way. The GIC requests the interrupt again when the handler \
+completes it. The PIC, as the machine sets it up, requests an interrupt on the rising edge of a line. The PLIC of QEMU also only \
+requests one when a line rises.
+
+How it works
+~~~~~~~~~~~~
+
+Loads and stores are requests of QEMU. An interrupt is not: it starts in the HDL. The agent therefore sends it on a pipe of \
+its own, the event pipe, which QEMU watches while the software runs or sleeps.
+
+Timing
+~~~~~~
+
+Without interrupts the software only waits for the simulation in its accesses, and takes no simulation time between them. \
+Software which waits for an interrupt needs time to pass, so once an interrupt has been added the simulation advances \
+whenever QEMU has no request.
+
+.. warning::
+
+    QEMU and the simulation each run at their own speed. The simulation time at which an access is made, and the instruction \
+    at which an interrupt arrives, therefore change from run to run. Write the software as for real hardware, where an \
+    interrupt can arrive at any instruction.
+
+There is one fixed point. A change of a line made before the response of a blocking load is seen by the software before \
+the instruction after the load. A store is not a fixed point, as QEMU does not wait for it.
+
+This matters when a handler clears the source of its interrupt. If the handler returned straight after the store which \
+clears it, QEMU could still have the line high, and on Arm the handler would be entered a second time. \
+Reading a register of the device back after the store closes the gap:
+
+.. literalinclude:: ../../../examples/common/c/irq_main.c
+    :language: c
+    :start-at: /* Called by vectors.s
+    :end-before: /* Sleep until n interrupts
+
+.. note::
+
+    Registers which change on their own, such as the status of an interrupt, must not be in a speculative range.
+
+Example
+~~~~~~~
+
+There is one interrupt example for each guest: ``examples/irq_x86``, ``examples/irq_riscv`` and ``examples/irq_arm``. \
+They run the same C test against the same DUT, a timer. A store to its ``COUNT`` register starts it, and it raises ``irq`` when it \
+has counted down. The software starts the timer and sleeps until its handler has run, three times, \
+then starts it once more and is interrupted while busy in a loop.
+
+The environment is common to the three examples:
+
+.. literalinclude:: ../../../examples/common/cocotb/irq_env.py
+    :language: python
+    :pyobject: example_env
+
+The test of each example gives it the agent, and the address and the line of the timer:
+
+.. literalinclude:: ../../../examples/irq_arm/cocotb/example.py
+    :language: python
+    :pyobject: test
+
+The C test is in ``examples/common/c``, and uses the boot code, linker script and platform of the example of its architecture:
+
+- irq_main.c (the test and its interrupt handler)
+- irq.h (the interrupt services the test needs from the machine)
+
+Each interrupt example implements those services for its machine:
+
+- vectors.s (the entry of the CPU to the handler)
+- irq.c (the interrupt controller, and masking and sleeping of the CPU)
+
 Speculative Ranges
 ------------------
 
